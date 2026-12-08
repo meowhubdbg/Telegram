@@ -76,6 +76,14 @@ public class UserObject {
 
     @NonNull
     public static String getUserName(TLRPC.User user) {
+        // MeowGram alias (#7): central display name for users (dialog list,
+        // chat title and most other surfaces go through here).
+        if (user != null && MeowSettings.aliasesEnabled()) {
+            String meowAlias = MeowSettings.alias(user.id);
+            if (meowAlias != null && !meowAlias.trim().isEmpty()) {
+                return meowAlias;
+            }
+        }
         if (user == null || isDeleted(user)) {
             return LocaleController.getString(R.string.HiddenName);
         }

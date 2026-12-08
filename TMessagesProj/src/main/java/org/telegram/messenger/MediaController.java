@@ -1262,6 +1262,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
     private AudioRecordingSession.Result audioRecorderV2PendingResult;
 
     private Runnable recordStartRunnable;
+    // Meow #57 voice effect state (legacy recorder PCM path only)
+    private final short[] meowVoiceRing = new short[16384];
+    private long meowVoiceInPos;
+    private long meowVoiceOutPos;
+    private double meowVoicePhase;
     private DispatchQueue2 recordQueue;
     private DispatchQueue2 fileEncodingQueue;
     private Runnable recordRunnable = new Runnable() {
@@ -1281,6 +1286,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
                 if (len > 0) {
                     buffer.limit(len);
                     VoiceLiveTap.feed(buffer, len, sampleRate, VoiceLiveTap.SOURCE_LEGACY); // [VOICE-LIVE] live transcript tap (no-op without a sink)
+                    meowApplyVoiceEffect(buffer, len);
                     double sum = 0;
                     try {
                         long newSamplesCount = samplesCount + len / 2;
@@ -5207,6 +5213,65 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         });
     }
 
+    /**
+     * Meow #57: in-place PCM voice effect on the legacy recording path,
+     * before the native Opus encoder. 1 = higher pitch, 2 = lower pitch
+     * (granular overlap-add pitch shift, duration unchanged),
+     * 3 = robot (ring modulation). No-op when the effect is off.
+     */
+    private void meowApplyVoiceEffect(ByteBuffer buffer, int len) {
+        int effect = MeowSettings.voiceEffect();
+        if (effect == 0 || len < 2) {
+            return;
+        }
+        int count = len / 2;
+        if (effect == 3) {
+            double step = 2.0 * Math.PI * 45.0 / sampleRate;
+            for (int i = 0; i < count; i++) {
+                int sample = buffer.getShort(i * 2);
+                double ring = Math.sin(meowVoicePhase);
+                meowVoicePhase += step;
+                int out = (int) (sample * (0.35 + 0.65 * ring));
+                buffer.putShort(i * 2, (short) Math.max(-32768, Math.min(32767, out)));
+            }
+            return;
+        }
+        double ratio = effect == 1 ? 1.5 : 0.66;
+        final int grain = 1024;
+        final int lag = 2048;
+        for (int i = 0; i < count; i++) {
+            meowVoiceRing[(int) (meowVoiceInPos & (meowVoiceRing.length - 1))] = buffer.getShort(i * 2);
+            meowVoiceInPos++;
+        }
+        for (int i = 0; i < count; i++) {
+            long outPos = meowVoiceOutPos++;
+            double value = 0;
+            // two Hann-windowed grains, 50% overlap (windows sum to 1)
+            for (int g = 0; g < 2; g++) {
+                long grainStart = (outPos / (grain / 2) - g) * (grain / 2);
+                long grainPos = outPos - grainStart;
+                if (grainPos < 0 || grainPos >= grain) {
+                    continue;
+                }
+                double window = 0.5 - 0.5 * Math.cos(2.0 * Math.PI * grainPos / grain);
+                double srcPos = (grainStart - lag) + grainPos * ratio;
+                long srcIndex = (long) Math.floor(srcPos);
+                double frac = srcPos - srcIndex;
+                double a = meowVoiceSampleAt(srcIndex);
+                double b = meowVoiceSampleAt(srcIndex + 1);
+                value += window * (a + (b - a) * frac);
+            }
+            buffer.putShort(i * 2, (short) Math.max(-32768, Math.min(32767, (int) Math.round(value))));
+        }
+    }
+
+    private double meowVoiceSampleAt(long index) {
+        if (index < 0 || index >= meowVoiceInPos || meowVoiceInPos - index > meowVoiceRing.length) {
+            return 0;
+        }
+        return meowVoiceRing[(int) (index & (meowVoiceRing.length - 1))];
+    }
+
     public void startRecording(int currentAccount, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem replyStory, int guid, boolean manual, SendMessageChatArguments sendMessageChatArguments, long monoForumPeerId, MessageSuggestionParams suggestionParams) {
         boolean paused = false;
         if (playingMessageObject != null && isPlayingMessage(playingMessageObject) && !isMessagePaused()) {
@@ -5224,7 +5289,10 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
             AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.recordStartError, guid));
             return;
         }
-        if (shouldUseAudioRecorderV2(currentAccount)) {
+        meowVoiceInPos = 0;
+        meowVoiceOutPos = 0;
+        meowVoicePhase = 0;
+        if (shouldUseAudioRecorderV2(currentAccount) && MeowSettings.voiceEffect() == 0) {
             startRecordingV2(
                     currentAccount,
                     dialogId,

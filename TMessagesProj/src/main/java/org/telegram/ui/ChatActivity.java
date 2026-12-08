@@ -110,6 +110,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Space;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
@@ -179,7 +180,10 @@ import org.telegram.messenger.LocationController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.SendMessageChatArguments;
+import org.telegram.messenger.MeowHistory;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.secretmedia.EncryptedFileInputStream;
 import org.telegram.messenger.MessagePreviewParams;
 import org.telegram.messenger.MessageSuggestionParams;
 import org.telegram.messenger.MessagesController;
@@ -353,6 +357,7 @@ import org.telegram.utils.glass.positions.GlassPositionsArray;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.InputStream;
@@ -1302,6 +1307,8 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SEND_MONEY = 117;
     public final static int OPTION_STOP_LIVE_LOCATION = 118;
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
+    public final static int OPTION_MEOW_SAVE_PRIVATE = 120;
+    public final static int OPTION_MEOW_EDIT_HISTORY = 121;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -8883,7 +8890,7 @@ public class ChatActivity extends BaseFragment implements
         chatScrollHelper.setAnimationCallback(chatScrollHelperCallback);
 
         flagSecure = new FlagSecureReason(getParentActivity().getWindow(), () ->
-            currentEncryptedChat != null ||
+            (currentEncryptedChat != null && !MeowSettings.screenshotSecret()) ||
             isPeerNoForwards()
         );
 
@@ -20718,9 +20725,9 @@ public class ChatActivity extends BaseFragment implements
                     if (currentChat.linked_monoforum_id != 0) {
                         TLRPC.Chat chat = getMessagesController().getChat(currentChat.linked_monoforum_id);
                         if (chat == null) chat = currentChat;
-                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
+                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
                     } else {
-                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
                     }
                 } else if (threadMessageId > 0) {
                     final TLRPC.User user = getMessagesController().getUser(threadMessageId);
@@ -20728,10 +20735,10 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     TLRPC.Chat chat = getMessagesController().getChat(-threadMessageId);
                     if (chat == null) chat = currentChat;
-                    avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
+                    avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
                 }
             } else {
-                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
             }
         } else if (chatMode == MODE_WELCOME_MESSAGES) {
             avatarContainer.setTitle(getString(R.string.WelcomeMessage));
@@ -20767,7 +20774,7 @@ public class ChatActivity extends BaseFragment implements
             } else if (user != null) {
                 avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(UserObject.getUserName(user))));
             } else if (chat != null) {
-                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat.title)));
+                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title)));
             } else {
                 avatarContainer.setTitle("");
             }
@@ -20796,7 +20803,7 @@ public class ChatActivity extends BaseFragment implements
         } else if (chatMode == MODE_PINNED) {
             avatarContainer.setTitle(LocaleController.formatPluralString("PinnedMessagesCount", getPinnedMessagesCount()));
         } else if (currentChat != null) {
-            avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+            avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
         } else if (currentUser != null) {
             if (currentUser.self) {
                 avatarContainer.setTitle(LocaleController.getString(R.string.SavedMessages));
@@ -23350,6 +23357,7 @@ public class ChatActivity extends BaseFragment implements
                 }
                 if (!scheduled) {
                     invalidatePaidMessagesPriceOnIncoming(arr);
+                    meowAutoCacheMessages(arr);
                 }
                 processNewMessages(arr);
             } else if (ChatObject.isChannel(currentChat) && !currentChat.megagroup && chatInfo != null && did == -chatInfo.linked_chat_id) {
@@ -31501,6 +31509,7 @@ public class ChatActivity extends BaseFragment implements
         }
 
         flagSecure.attach();
+        flagSecure.invalidate(); // Meow: pick up screenshotSecret() toggles
 
         if (starReactionsOverlay != null) {
             starReactionsOverlay.bringToFront();
@@ -35098,6 +35107,14 @@ public class ChatActivity extends BaseFragment implements
                     return;
                 }
                 undoView.showWithAction(0, UndoView.ACTION_MESSAGE_COPIED, null);
+                break;
+            }
+            case OPTION_MEOW_SAVE_PRIVATE: {
+                meowSaveToPrivateGallery(selectedObject);
+                break;
+            }
+            case OPTION_MEOW_EDIT_HISTORY: {
+                meowShowEditHistory(selectedObject);
                 break;
             }
             case OPTION_SAVE_TO_GALLERY: {
@@ -47882,6 +47899,164 @@ public class ChatActivity extends BaseFragment implements
             options.add(OPTION_WELCOME_REVERT);
             icons.add(R.drawable.outline_revert_24);
         }
+
+        // Meow fork: save view-once / restricted media to the app-private gallery,
+        // and open edit history from the menu as a fallback to the pencil icon.
+        if (selectedObject != null && selectedObject.messageOwner != null) {
+            boolean meowSecretMedia = selectedObject.isSecretMedia() || selectedObject.isVoiceOnce() || selectedObject.isRoundOnce();
+            boolean meowRestricted = isPeerNoForwards() || selectedObject.messageOwner.noforwards;
+            boolean meowHasMedia = selectedObject.getDocument() != null || selectedObject.isPhoto();
+            if (meowHasMedia && ((MeowSettings.saveViewOnce() && meowSecretMedia) || (MeowSettings.restrictedSave() && meowRestricted))) {
+                items.add("שמור לגלריה פרטית");
+                options.add(OPTION_MEOW_SAVE_PRIVATE);
+                icons.add(R.drawable.msg_download);
+            }
+            if (MeowHistory.hasHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId())) {
+                items.add("היסטוריית עריכות");
+                options.add(OPTION_MEOW_EDIT_HISTORY);
+                icons.add(R.drawable.msg_edit);
+            }
+        }
+    }
+
+    /** Meow #13 + view-once pre-download: cache media of new incoming messages in the open chat. */
+    private void meowAutoCacheMessages(ArrayList<MessageObject> arr) {
+        boolean autoCache = MeowSettings.autoCacheMedia();
+        boolean saveViewOnce = MeowSettings.saveViewOnce();
+        if ((!autoCache && !saveViewOnce) || arr == null) {
+            return;
+        }
+        for (MessageObject messageObject : arr) {
+            if (messageObject == null || messageObject.isOut() || messageObject.mediaExists || messageObject.messageOwner == null) {
+                continue;
+            }
+            boolean secretMedia = messageObject.isSecretMedia() || messageObject.isVoiceOnce() || messageObject.isRoundOnce();
+            if (!autoCache && !secretMedia) {
+                continue;
+            }
+            TLRPC.Document document = messageObject.getDocument();
+            if (document != null) {
+                if (MessageObject.isStickerDocument(document) || MessageObject.isAnimatedStickerDocument(document, true)) {
+                    continue;
+                }
+                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnce() || messageObject.isRoundOnce()) && messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0;
+                FileLoader.getInstance(currentAccount).loadFile(document, messageObject, FileLoader.PRIORITY_LOW, encrypt);
+            } else if (messageObject.photoThumbs != null && !messageObject.photoThumbs.isEmpty()) {
+                TLRPC.PhotoSize photo = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, AndroidUtilities.getPhotoSize());
+                if (photo != null) {
+                    FileLoader.getInstance(currentAccount).loadFile(ImageLocation.getForObject(photo, messageObject.photoThumbsObject), messageObject, null, FileLoader.PRIORITY_LOW, messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0);
+                }
+            }
+        }
+    }
+
+    private void meowShowEditHistory(MessageObject messageObject) {
+        if (messageObject == null || getParentActivity() == null) {
+            return;
+        }
+        ArrayList<String> history = MeowHistory.history(currentAccount, messageObject.getDialogId(), messageObject.getId());
+        if (history.isEmpty()) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < history.size(); i++) {
+            if (i > 0) {
+                sb.append("\n\n");
+            }
+            sb.append(i + 1).append(". ").append(history.get(i));
+        }
+        new android.app.AlertDialog.Builder(getParentActivity())
+            .setTitle("היסטוריית עריכות")
+            .setMessage(sb.toString())
+            .setPositiveButton("סגור", null)
+            .show();
+    }
+
+    /**
+     * Meow #5 / restricted media: copy the already-downloaded local file
+     * (decrypting the .enc cache file of secret media when needed) into the
+     * app-private gallery folder files/meow_private_gallery. If the file has
+     * not downloaded yet, start the download and ask the user to retry.
+     */
+    private void meowSaveToPrivateGallery(final MessageObject messageObject) {
+        if (messageObject == null || messageObject.messageOwner == null || getParentActivity() == null) {
+            return;
+        }
+        File source = null;
+        boolean encrypted = false;
+        if (!TextUtils.isEmpty(messageObject.messageOwner.attachPath)) {
+            File f = new File(messageObject.messageOwner.attachPath);
+            if (f.exists()) {
+                source = f;
+            }
+        }
+        if (source == null) {
+            File f = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
+            if (f != null && f.exists()) {
+                source = f;
+            } else if (f != null) {
+                File enc = new File(f.getAbsolutePath() + ".enc");
+                if (enc.exists()) {
+                    source = enc;
+                    encrypted = true;
+                }
+            }
+        }
+        if (source == null) {
+            TLRPC.Document document = messageObject.getDocument();
+            if (document != null) {
+                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnce() || messageObject.isRoundOnce()) && messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0;
+                FileLoader.getInstance(currentAccount).loadFile(document, messageObject, FileLoader.PRIORITY_NORMAL, encrypt);
+            } else if (messageObject.photoThumbs != null && !messageObject.photoThumbs.isEmpty()) {
+                TLRPC.PhotoSize photo = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, AndroidUtilities.getPhotoSize());
+                if (photo != null) {
+                    FileLoader.getInstance(currentAccount).loadFile(ImageLocation.getForObject(photo, messageObject.photoThumbsObject), messageObject, null, FileLoader.PRIORITY_NORMAL, messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0);
+                }
+            }
+            Toast.makeText(getParentActivity(), "המדיה עדיין לא ירדה — מוריד, נסה שוב בעוד רגע", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final File sourceFile = source;
+        final boolean sourceEncrypted = encrypted;
+        final android.app.Activity activity = getParentActivity();
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                File dir = new File(activity.getFilesDir(), "meow_private_gallery");
+                if (!dir.exists()) {
+                    dir.mkdirs();
+                }
+                String name = sourceFile.getName();
+                if (name.endsWith(".enc")) {
+                    name = name.substring(0, name.length() - 4);
+                }
+                File dest = new File(dir, messageObject.getDialogId() + "_" + messageObject.getId() + "_" + name);
+                InputStream in;
+                if (sourceEncrypted) {
+                    String plainName = sourceFile.getName();
+                    if (plainName.endsWith(".enc")) {
+                        plainName = plainName.substring(0, plainName.length() - 4);
+                    }
+                    File key = new File(FileLoader.getInternalCacheDir(), plainName + ".enc.key");
+                    in = new EncryptedFileInputStream(sourceFile, key);
+                } else {
+                    in = new FileInputStream(sourceFile);
+                }
+                try (InputStream input = in; FileOutputStream out = new FileOutputStream(dest)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int read;
+                    while ((read = input.read(buffer)) > 0) {
+                        out.write(buffer, 0, read);
+                    }
+                }
+                ok = dest.exists() && dest.length() > 0;
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+            final boolean success = ok;
+            AndroidUtilities.runOnUIThread(() ->
+                Toast.makeText(activity, success ? "נשמר לגלריה הפרטית" : "השמירה נכשלה", Toast.LENGTH_LONG).show());
+        }).start();
     }
 
     private boolean showWelcomeMessageRevertOption(MessageObject messageObject) {

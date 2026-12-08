@@ -4021,6 +4021,13 @@ public class MessagesController extends BaseController implements NotificationCe
                 return AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(UserObject.getUserName(user)));
             }
         } else {
+            // MeowGram alias (#7): chat/group alias where getPeerName is used.
+            if (MeowSettings.aliasesEnabled()) {
+                String meowAlias = MeowSettings.alias(dialogId);
+                if (meowAlias != null && !meowAlias.trim().isEmpty()) {
+                    return meowAlias;
+                }
+            }
             TLRPC.Chat chat = getChat(-dialogId);
             return AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(chat == null ? "" : chat.title));
         }
@@ -8648,7 +8655,13 @@ public class MessagesController extends BaseController implements NotificationCe
         SimBindController.getInstance(currentAccount).onTimerTick();
 
         if (getUserConfig().isClientActivated()) {
-            if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
+            // MeowGram hide-online (#1/#6): never announce online; send
+            // offline=true once instead. Receiving others' presence is
+            // untouched. Note: the server still derives last-seen from
+            // other activity, so this is the maximum a client can do.
+            final boolean meowHideOnline = MeowSettings.hideOnline()
+                    || (MeowSettings.fakeLastSeen() && MeowSettings.isFakeOfflineNow());
+            if (!meowHideOnline && !ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {
                 if (ApplicationLoader.mainInterfacePausedStageQueueTime != 0 && Math.abs(ApplicationLoader.mainInterfacePausedStageQueueTime - System.currentTimeMillis()) > 1000) {
                     if (statusSettingState != 1 && (lastStatusUpdateTime == 0 || Math.abs(System.currentTimeMillis() - lastStatusUpdateTime) >= 55000 || offlineSent)) {
                         statusSettingState = 1;
@@ -8673,7 +8686,7 @@ public class MessagesController extends BaseController implements NotificationCe
                         });
                     }
                 }
-            } else if (statusSettingState != 2 && !offlineSent && Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000) {
+            } else if ((statusSettingState != 2 || (meowHideOnline && statusRequest == 0)) && !offlineSent && (meowHideOnline || Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000)) {
                 statusSettingState = 2;
                 if (statusRequest != 0) {
                     getConnectionsManager().cancelRequest(statusRequest, true);
@@ -9520,6 +9533,10 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {
         if (action < 0 || action >= sendingTypings.length || dialogId == 0) {
+            return false;
+        }
+        // MeowGram (#3/#1 ghost): no typing indicator for hidden/ghost chats.
+        if (MeowSettings.isTypingHiddenDialog(dialogId) || MeowSettings.isGhostDialog(dialogId)) {
             return false;
         }
         final long selfId = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
@@ -12717,7 +12734,10 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         ArrayList<Long> randomIds = new ArrayList<>();
         randomIds.add(randomId);
-        getSecretChatHelper().sendMessagesReadMessage(chat, randomIds, null);
+        // MeowGram ghost (#1): do not send the secret-chat read receipt.
+        if (!MeowSettings.isGhostDialog(dialogId)) {
+            getSecretChatHelper().sendMessagesReadMessage(chat, randomIds, null);
+        }
         if (ttl > 0) {
             int time = getConnectionsManager().getCurrentTime();
             getMessagesStorage().createTaskForSecretChat(chat.id, time, time, 0, randomIds);
@@ -12725,6 +12745,12 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private void completeReadTask(ReadTask task) {
+        // MeowGram ghost (#1): local read state was already applied in
+        // markDialogAsRead; only the server request is suppressed here.
+        // This also covers markDialogAsReadNow flushing a queued task.
+        if (MeowSettings.isGhostDialog(task.dialogId)) {
+            return;
+        }
         if (task.replyId != 0 && task.monoForumPeerId == 0) {
             TLRPC.TL_messages_readDiscussion req = new TLRPC.TL_messages_readDiscussion();
             req.msg_id = (int) task.replyId;
@@ -12804,6 +12830,11 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markDialogAsReadNow(long dialogId, long replyId) {
+        // MeowGram (#2): with random read delay on, leave the task queued
+        // until its sendRequestTime instead of flushing it immediately.
+        if (MeowSettings.randomReadDelay() && !MeowSettings.isGhostDialog(dialogId)) {
+            return;
+        }
         Utilities.stageQueue.postRunnable(() -> {
             if (replyId != 0) {
                 String key = dialogId + "_" + replyId;
@@ -12831,6 +12862,10 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         getMessagesStorage().resetMentionsCount(dialogId, topicId, 0);
+        // MeowGram ghost (#1): local mention reset only, nothing to server.
+        if (MeowSettings.isGhostDialog(dialogId)) {
+            return;
+        }
         TLRPC.TL_messages_readMentions req = new TLRPC.TL_messages_readMentions();
         req.peer = getInputPeer(dialogId);
         if (topicId != 0) {
@@ -12965,13 +13000,20 @@ public class MessagesController extends BaseController implements NotificationCe
                 } else {
                     currentReadTask = readTasksMap.get(dialogId);
                 }
+                // MeowGram (#2): random 30-180s delay before the read
+                // receipt is sent. Ghost chats never send at all
+                // (completeReadTask suppresses), so no delay is needed.
+                final boolean meowDelayRead = MeowSettings.randomReadDelay()
+                        && !MeowSettings.isGhostDialog(dialogId);
+                final boolean meowReadNow = readNow && !meowDelayRead;
                 if (currentReadTask == null) {
                     currentReadTask = new ReadTask();
                     currentReadTask.dialogId = dialogId;
                     currentReadTask.replyId = threadId;
                     currentReadTask.monoForumPeerId = monoForumPeerId;
-                    currentReadTask.sendRequestTime = SystemClock.elapsedRealtime() + 5000;
-                    if (!readNow) {
+                    currentReadTask.sendRequestTime = SystemClock.elapsedRealtime()
+                            + (meowDelayRead ? 30000 + (long) (Math.random() * 150000) : 5000);
+                    if (!meowReadNow) {
                         if (threadId != 0) {
                             threadsReadTasksMap.put(dialogId + "_" + threadId, currentReadTask);
                             repliesReadTasks.add(currentReadTask);
@@ -12983,7 +13025,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
                 currentReadTask.maxDate = maxDate;
                 currentReadTask.maxId = maxPositiveId;
-                if (readNow) {
+                if (meowReadNow) {
                     completeReadTask(currentReadTask);
                 }
             });

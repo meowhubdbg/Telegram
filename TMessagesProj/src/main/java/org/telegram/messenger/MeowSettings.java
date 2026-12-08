@@ -1,0 +1,325 @@
+package org.telegram.messenger;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Calendar;
+
+/**
+ * MeowGram feature settings (shared contract between the settings screen and
+ * the feature implementations in other parts of the fork).
+ *
+ * Everything lives in the "meow_settings" SharedPreferences and every
+ * feature defaults to OFF. All accessors are static and null-safe: if the
+ * application context is not ready yet they return the default value.
+ */
+public class MeowSettings {
+
+    public static final String KEY_HIDE_ONLINE = "hide_online";
+    public static final String KEY_RANDOM_READ_DELAY = "random_read_delay";
+    public static final String KEY_SCREENSHOT_SECRET = "screenshot_secret";
+    public static final String KEY_SAVE_VIEW_ONCE = "save_view_once";
+    public static final String KEY_FAKE_LAST_SEEN = "fake_last_seen";
+    public static final String KEY_ALIASES = "aliases";
+    public static final String KEY_EMERGENCY = "emergency";
+    public static final String KEY_CHAT_LOCK = "chat_lock";
+    public static final String KEY_INCOGNITO_SEARCH = "incognito_search";
+    public static final String KEY_AUTO_CACHE_MEDIA = "auto_cache_media";
+    public static final String KEY_RESTRICTED_SAVE = "restricted_save";
+
+    private static final String PREFS_NAME = "meow_settings";
+    private static final String KEY_FAKE_FROM_HOUR = "fake_from_hour";
+    private static final String KEY_FAKE_TO_HOUR = "fake_to_hour";
+    private static final String KEY_EMERGENCY_CODE_HASH = "emergency_code_sha256";
+    private static final String KEY_VOICE_EFFECT = "voice_effect";
+    private static final String KEY_ICON_CHOICE = "icon_choice";
+    public static final String DEFAULT_ICON = "org.telegram.messenger.DefaultIcon";
+
+    private MeowSettings() {
+    }
+
+    private static SharedPreferences prefs() {
+        Context context = ApplicationLoader.applicationContext;
+        if (context == null) {
+            return null;
+        }
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    // ---- feature toggles (all default off) ----
+
+    public static boolean getBool(String key) {
+        SharedPreferences p = prefs();
+        return p != null && key != null && p.getBoolean(key, false);
+    }
+
+    public static void setBool(String key, boolean v) {
+        SharedPreferences p = prefs();
+        if (p == null || key == null) {
+            return;
+        }
+        p.edit().putBoolean(key, v).apply();
+    }
+
+    public static boolean hideOnline() {
+        return getBool(KEY_HIDE_ONLINE);
+    }
+
+    public static boolean randomReadDelay() {
+        return getBool(KEY_RANDOM_READ_DELAY);
+    }
+
+    public static boolean screenshotSecret() {
+        return getBool(KEY_SCREENSHOT_SECRET);
+    }
+
+    public static boolean saveViewOnce() {
+        return getBool(KEY_SAVE_VIEW_ONCE);
+    }
+
+    public static boolean fakeLastSeen() {
+        return getBool(KEY_FAKE_LAST_SEEN);
+    }
+
+    public static boolean aliasesEnabled() {
+        return getBool(KEY_ALIASES);
+    }
+
+    public static boolean emergencyEnabled() {
+        return getBool(KEY_EMERGENCY);
+    }
+
+    public static boolean chatLockEnabled() {
+        return getBool(KEY_CHAT_LOCK);
+    }
+
+    public static boolean incognitoSearch() {
+        return getBool(KEY_INCOGNITO_SEARCH);
+    }
+
+    public static boolean autoCacheMedia() {
+        return getBool(KEY_AUTO_CACHE_MEDIA);
+    }
+
+    public static boolean restrictedSave() {
+        return getBool(KEY_RESTRICTED_SAVE);
+    }
+
+    // ---- per-dialog flags ----
+
+    private static boolean getDialogBool(String prefix, long dialogId) {
+        SharedPreferences p = prefs();
+        return p != null && p.getBoolean(prefix + dialogId, false);
+    }
+
+    private static void setDialogBool(String prefix, long dialogId, boolean v) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        if (v) {
+            p.edit().putBoolean(prefix + dialogId, true).apply();
+        } else {
+            p.edit().remove(prefix + dialogId).apply();
+        }
+    }
+
+    public static boolean isGhostDialog(long dialogId) {
+        return getDialogBool("ghost:", dialogId);
+    }
+
+    public static void setGhostDialog(long dialogId, boolean v) {
+        setDialogBool("ghost:", dialogId, v);
+    }
+
+    public static boolean isTypingHiddenDialog(long dialogId) {
+        return getDialogBool("typing_hidden:", dialogId);
+    }
+
+    public static void setTypingHiddenDialog(long dialogId, boolean v) {
+        setDialogBool("typing_hidden:", dialogId, v);
+    }
+
+    public static boolean isLockedDialog(long dialogId) {
+        return getDialogBool("locked:", dialogId);
+    }
+
+    public static void setLockedDialog(long dialogId, boolean v) {
+        setDialogBool("locked:", dialogId, v);
+    }
+
+    // ---- local aliases ----
+
+    /** Local alias for a dialog, or "" when none is set. */
+    public static String alias(long dialogId) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return "";
+        }
+        String value = p.getString("alias:" + dialogId, "");
+        return value == null ? "" : value;
+    }
+
+    /** Set a local alias; an empty (or null) value deletes it. */
+    public static void setAlias(long dialogId, String alias) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        String value = alias == null ? "" : alias.trim();
+        if (value.isEmpty()) {
+            p.edit().remove("alias:" + dialogId).apply();
+        } else {
+            p.edit().putString("alias:" + dialogId, value).apply();
+        }
+    }
+
+    // ---- fake last-seen schedule ----
+
+    private static int normalizeHour(int hour) {
+        int h = hour % 24;
+        return h < 0 ? h + 24 : h;
+    }
+
+    public static int fakeFromHour() {
+        SharedPreferences p = prefs();
+        return p == null ? 0 : normalizeHour(p.getInt(KEY_FAKE_FROM_HOUR, 0));
+    }
+
+    public static int fakeToHour() {
+        SharedPreferences p = prefs();
+        return p == null ? 0 : normalizeHour(p.getInt(KEY_FAKE_TO_HOUR, 0));
+    }
+
+    public static void setFakeHours(int from, int to) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        p.edit()
+                .putInt(KEY_FAKE_FROM_HOUR, normalizeHour(from))
+                .putInt(KEY_FAKE_TO_HOUR, normalizeHour(to))
+                .apply();
+    }
+
+    /**
+     * True while the fake-last-seen feature is on and the current local hour
+     * is inside the [from, to) window. Supports windows crossing midnight
+     * (e.g. 23 -> 7). from == to means an empty window (never offline).
+     */
+    public static boolean isFakeOfflineNow() {
+        if (!fakeLastSeen()) {
+            return false;
+        }
+        int from = fakeFromHour();
+        int to = fakeToHour();
+        if (from == to) {
+            return false;
+        }
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (from < to) {
+            return hour >= from && hour < to;
+        }
+        return hour >= from || hour < to;
+    }
+
+    // ---- emergency code (SHA-256 hash only, never the code itself) ----
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Store the emergency code hashed; an empty (or null) code clears it. */
+    public static void setEmergencyCode(String code) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        if (code == null || code.isEmpty()) {
+            p.edit().remove(KEY_EMERGENCY_CODE_HASH).apply();
+            return;
+        }
+        String hash = sha256Hex(code);
+        if (hash != null) {
+            p.edit().putString(KEY_EMERGENCY_CODE_HASH, hash).apply();
+        }
+    }
+
+    public static boolean hasEmergencyCode() {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return false;
+        }
+        String hash = p.getString(KEY_EMERGENCY_CODE_HASH, null);
+        return hash != null && !hash.isEmpty();
+    }
+
+    public static boolean checkEmergencyCode(String code) {
+        SharedPreferences p = prefs();
+        if (p == null || code == null || code.isEmpty()) {
+            return false;
+        }
+        String stored = p.getString(KEY_EMERGENCY_CODE_HASH, null);
+        if (stored == null || stored.isEmpty()) {
+            return false;
+        }
+        String hash = sha256Hex(code);
+        if (hash == null) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                stored.getBytes(StandardCharsets.UTF_8),
+                hash.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // ---- voice effect: 0=off, 1=high, 2=low, 3=robot ----
+
+    public static int voiceEffect() {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return 0;
+        }
+        int v = p.getInt(KEY_VOICE_EFFECT, 0);
+        return v < 0 || v > 3 ? 0 : v;
+    }
+
+    public static void setVoiceEffect(int v) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        p.edit().putInt(KEY_VOICE_EFFECT, v < 0 || v > 3 ? 0 : v).apply();
+    }
+
+    // ---- launcher icon choice (activity-alias class name) ----
+
+    public static String iconChoice() {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return DEFAULT_ICON;
+        }
+        String value = p.getString(KEY_ICON_CHOICE, DEFAULT_ICON);
+        return value == null || value.isEmpty() ? DEFAULT_ICON : value;
+    }
+
+    public static void setIconChoice(String v) {
+        SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        p.edit().putString(KEY_ICON_CHOICE, v == null || v.isEmpty() ? DEFAULT_ICON : v).apply();
+    }
+}

@@ -26,6 +26,7 @@ import android.animation.ValueAnimator;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -84,6 +85,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.fragment.app.FragmentActivity;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
@@ -122,6 +126,7 @@ import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.VideoEditedInfo;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
@@ -529,6 +534,13 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private int searchViewPagerIndex;
     @Nullable
     private SearchViewPager searchViewPager;
+    // MeowGram (#8 emergency code, #9 chat lock)
+    private static final int MEOW_CHAT_LOCK_REQUEST = 0x4D47;
+    private boolean meowEmergencyActive;
+    private TextView meowEmergencyView;
+    private boolean meowChatLockBypass;
+    private boolean meowChatLockPromptShowing;
+    private Runnable meowPendingUnlock;
     private SharedMediaLayout.SharedMediaPreloader sharedMediaPreloader;
     public DialogStoriesCell dialogStoriesCell;
     private DialogsActivityStatusLayout dialogsActivityStatusLayout;
@@ -3323,6 +3335,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             @Override
             public void onTextChanged(EditText editText) {
                 String text = editText.getText().toString();
+                // MeowGram emergency code (#8): typing the exact code in
+                // chat search switches to a clean empty view until the
+                // app/fragment is restarted. Normal search is untouched.
+                if (meowEmergencyActive) {
+                    return;
+                }
+                if (MeowSettings.emergencyEnabled() && MeowSettings.hasEmergencyCode()
+                        && MeowSettings.checkEmergencyCode(text)) {
+                    meowActivateEmergency();
+                    return;
+                }
                 if (!text.isEmpty() || (searchViewPager != null && searchViewPager.dialogsSearchAdapter != null && searchViewPager.dialogsSearchAdapter.hasRecentSearch()) || searchFiltersWasShowed || hasStories) {
                     searchWas = true;
                     if (!searchIsShowed) {
@@ -7010,6 +7033,10 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     @Override
     public void onResume() {
         super.onResume();
+        // MeowGram emergency code (#8): keep the empty overlay latched.
+        if (meowEmergencyActive) {
+            meowShowEmergencyOverlay();
+        }
         listViewTick();
         if (dialogStoriesCell != null) {
             dialogStoriesCell.onResume();
@@ -7868,8 +7895,129 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
     }
 
+    // MeowGram emergency code (#8): opaque "no chats" overlay over the
+    // whole dialogs fragment; latched for this fragment's lifetime.
+    private void meowActivateEmergency() {
+        if (meowEmergencyActive) {
+            return;
+        }
+        meowEmergencyActive = true;
+        try {
+            if (fragmentSearchField != null) {
+                fragmentSearchField.editText.setText("");
+                AndroidUtilities.hideKeyboard(fragmentSearchField.editText);
+                fragmentSearchField.editText.clearFocus();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        meowShowEmergencyOverlay();
+    }
+
+    private void meowShowEmergencyOverlay() {
+        try {
+            if (fragmentView instanceof ViewGroup
+                    && (meowEmergencyView == null || meowEmergencyView.getParent() != fragmentView)) {
+                if (meowEmergencyView != null && meowEmergencyView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) meowEmergencyView.getParent()).removeView(meowEmergencyView);
+                }
+                TextView textView = new TextView(getContext());
+                textView.setText("אין צ׳אטים");
+                textView.setGravity(Gravity.CENTER);
+                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+                textView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+                textView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                textView.setClickable(true);
+                textView.setFocusable(true);
+                ((ViewGroup) fragmentView).addView(textView,
+                        LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+                meowEmergencyView = textView;
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    // MeowGram chat lock (#9): biometric / device credential via
+    // androidx.biometric, falling back to KeyguardManager. Cancel or
+    // failure simply does not open the chat; tapping again retries.
+    private void meowRequestChatUnlock(Runnable onSuccess) {
+        if (meowChatLockPromptShowing) {
+            return;
+        }
+        Activity activity = getParentActivity();
+        if (activity == null) {
+            return;
+        }
+        try {
+            if (activity instanceof FragmentActivity) {
+                int authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+                        | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+                if (BiometricManager.from(activity).canAuthenticate(authenticators)
+                        == BiometricManager.BIOMETRIC_SUCCESS) {
+                    meowChatLockPromptShowing = true;
+                    BiometricPrompt prompt = new BiometricPrompt((FragmentActivity) activity,
+                            ContextCompat.getMainExecutor(activity),
+                            new BiometricPrompt.AuthenticationCallback() {
+                                @Override
+                                public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                                    meowChatLockPromptShowing = false;
+                                }
+
+                                @Override
+                                public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                                    meowChatLockPromptShowing = false;
+                                    onSuccess.run();
+                                }
+                            });
+                    prompt.authenticate(new BiometricPrompt.PromptInfo.Builder()
+                            .setTitle("צ׳אט נעול")
+                            .setSubtitle("אמת כדי לפתוח את הצ׳אט")
+                            .setAllowedAuthenticators(authenticators)
+                            .build());
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+            meowChatLockPromptShowing = false;
+        }
+        try {
+            KeyguardManager keyguardManager =
+                    (KeyguardManager) activity.getSystemService(Context.KEYGUARD_SERVICE);
+            if (keyguardManager != null && keyguardManager.isDeviceSecure()) {
+                Intent intent = keyguardManager.createConfirmDeviceCredentialIntent(
+                        "צ׳אט נעול", "אמת כדי לפתוח את הצ׳אט");
+                if (intent != null) {
+                    meowPendingUnlock = onSuccess;
+                    activity.startActivityForResult(intent, MEOW_CHAT_LOCK_REQUEST);
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        // No biometric and no device lock to verify against: stay closed
+        // (not permanent - setting a device lock or disabling chat lock
+        // in MeowGram settings makes it openable again).
+        Toast.makeText(activity, "אין נעילת מכשיר לאימות", Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == MEOW_CHAT_LOCK_REQUEST) {
+            Runnable pending = meowPendingUnlock;
+            meowPendingUnlock = null;
+            if (resultCode == Activity.RESULT_OK && pending != null) {
+                pending.run();
+            }
+            return;
+        }
+        super.onActivityResultFragment(requestCode, resultCode, data);
+    }
+
     private void onItemClick(View view, int position, RecyclerListView.Adapter adapter, float x, float y) {
-        if (getParentActivity() == null) {
+        if (getParentActivity() == null || meowEmergencyActive) {
             return;
         }
         long dialogId = 0;
@@ -8007,6 +8155,25 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         }
 
         if (dialogId == 0) {
+            return;
+        }
+
+        // MeowGram chat lock (#9): authenticate before opening the chat.
+        if (!onlySelect && !meowChatLockBypass && MeowSettings.chatLockEnabled()
+                && MeowSettings.isLockedDialog(dialogId)) {
+            final View meowView = view;
+            final int meowPosition = position;
+            final RecyclerListView.Adapter meowAdapter = adapter;
+            final float meowX = x;
+            final float meowY = y;
+            meowRequestChatUnlock(() -> {
+                meowChatLockBypass = true;
+                try {
+                    onItemClick(meowView, meowPosition, meowAdapter, meowX, meowY);
+                } finally {
+                    meowChatLockBypass = false;
+                }
+            });
             return;
         }
 
@@ -8301,7 +8468,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         if (!actionBar.isActionModeShowed() && !AndroidUtilities.isTablet() && !onlySelect && view instanceof DialogCell && !getMessagesController().isForum(((DialogCell) view).getDialogId()) && !rightSlidingDialogContainer.hasFragment()) {
             DialogCell cell = (DialogCell) view;
-            if (cell.isPointInsideAvatar(x, y)) {
+            // MeowGram chat lock (#9): no peek preview for locked chats.
+            if (cell.isPointInsideAvatar(x, y)
+                    && !(MeowSettings.chatLockEnabled() && MeowSettings.isLockedDialog(cell.getDialogId()))) {
                 return showChatPreview(cell);
             }
         }

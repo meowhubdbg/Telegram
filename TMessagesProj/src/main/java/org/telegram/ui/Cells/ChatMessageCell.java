@@ -130,6 +130,8 @@ import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaController;
 import org.telegram.messenger.MediaDataController;
+import org.telegram.messenger.MeowHistory;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
@@ -1666,6 +1668,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
 
     private float drawTimeX;
     private float drawTimeY;
+    // Meow fork: deleted (trash icon + translucent) / edited (pencil, tap for history)
+    private boolean meowDeleted;
+    private boolean meowHasHistory;
+    private boolean meowEditPressed;
+    private final RectF meowEditBounds = new RectF();
+    private Drawable meowDeleteDrawable;
+    private Drawable meowEditDrawable;
     public StaticLayout timeLayout;
     public int timeWidth;
     int timeTextWidth;
@@ -4444,6 +4453,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         if (!result) {
             result = checkPinchToZoom(event);
+        }
+        if (!result) {
+            result = checkMeowEditMotionEvent(event);
         }
         if (!result) {
             result = checkDateMotionEvent(event);
@@ -10631,6 +10643,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             Window window = activity == null ? null : activity.getWindow();
             if (window != null) {
                 flagSecure = new FlagSecureReason(window, () ->
+                    !(MeowSettings.screenshotSecret() && currentMessageObject != null && DialogObject.isEncryptedDialog(currentMessageObject.getDialogId())) &&
                     currentMessageObject != null && currentMessageObject.messageOwner != null && (
                         currentMessageObject.type == MessageObject.TYPE_PAID_MEDIA && (groupMedia == null || !groupMedia.hidden) ||
                         currentMessageObject.messageOwner.noforwards && !currentMessageObject.isEphemeral() ||
@@ -17597,7 +17610,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         }
 
-        if (alphaInternal != 1.0f) {
+        refreshMeowState();
+        final float meowAlpha = alphaInternal * (meowDeleted ? 0.55f : 1.0f);
+        if (meowAlpha != 1.0f) {
             int top = 0;
             int left = 0;
             int bottom = getMeasuredHeight();
@@ -17624,7 +17639,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 bottom = (int) (parentHeight - getY());
             }
             rect.set(left, top, right, bottom);
-            canvas.saveLayerAlpha(rect, (int) (255 * alphaInternal), Canvas.ALL_SAVE_FLAG);
+            canvas.saveLayerAlpha(rect, (int) (255 * meowAlpha), Canvas.ALL_SAVE_FLAG);
         }
         boolean clipContent = false;
         if (transitionParams.animateBackgroundBoundsInner && currentBackgroundDrawable != null && (!isRoundVideo || isCompactLayout()) && (currentMessageObject == null || !currentMessageObject.sendPreview)) {
@@ -21718,6 +21733,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             drawOverlays(canvas);
         }
 
+        drawMeowIcons(canvas, alpha);
+
         if (effectDrawable != null) {
             if (effectDrawableBounce == null) {
                 effectDrawableBounce = new ButtonBounce(this);
@@ -21742,6 +21759,114 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             effectDrawable.draw(canvas);
         }
+    }
+
+    private void refreshMeowState() {
+        if (currentMessageObject == null || currentMessageObject.getId() <= 0) {
+            meowDeleted = false;
+            meowHasHistory = false;
+            return;
+        }
+        long dialogId = currentMessageObject.getDialogId();
+        meowDeleted = MeowHistory.isDeleted(currentAccount, dialogId, currentMessageObject.getId());
+        meowHasHistory = MeowHistory.hasHistory(currentAccount, dialogId, currentMessageObject.getId());
+    }
+
+    /** Trash (deleted) / pencil (edited, tappable) icons just left of the message time. */
+    private void drawMeowIcons(Canvas canvas, float alpha) {
+        refreshMeowState();
+        meowEditBounds.setEmpty();
+        if (currentMessageObject == null || (!meowDeleted && !meowHasHistory)) {
+            return;
+        }
+        int size = dp(14);
+        int x = (int) drawTimeX - dp(3);
+        int y = (int) drawTimeY + dp(1);
+        if (meowHasHistory) {
+            if (meowEditDrawable == null) {
+                meowEditDrawable = ContextCompat.getDrawable(getContext(), R.drawable.msg_edit);
+                if (meowEditDrawable != null) {
+                    meowEditDrawable = meowEditDrawable.mutate();
+                }
+            }
+            if (meowEditDrawable != null) {
+                x -= size;
+                meowEditDrawable.setBounds(x, y, x + size, y + size);
+                meowEditDrawable.setColorFilter(new PorterDuffColorFilter(Theme.chat_timePaint.getColor(), PorterDuff.Mode.SRC_IN));
+                meowEditDrawable.setAlpha((int) (255 * alpha));
+                meowEditDrawable.draw(canvas);
+                meowEditBounds.set(x - dp(6), y - dp(6), x + size + dp(6), y + size + dp(6));
+                x -= dp(2);
+            }
+        }
+        if (meowDeleted) {
+            if (meowDeleteDrawable == null) {
+                meowDeleteDrawable = ContextCompat.getDrawable(getContext(), R.drawable.msg_delete);
+                if (meowDeleteDrawable != null) {
+                    meowDeleteDrawable = meowDeleteDrawable.mutate();
+                }
+            }
+            if (meowDeleteDrawable != null) {
+                x -= size;
+                meowDeleteDrawable.setBounds(x, y, x + size, y + size);
+                meowDeleteDrawable.setColorFilter(new PorterDuffColorFilter(0xFFE53935, PorterDuff.Mode.SRC_IN));
+                meowDeleteDrawable.setAlpha(255);
+                meowDeleteDrawable.draw(canvas);
+            }
+        }
+    }
+
+    private boolean checkMeowEditMotionEvent(MotionEvent event) {
+        if (currentMessageObject == null) {
+            return false;
+        }
+        refreshMeowState();
+        if (!meowHasHistory || meowEditBounds.isEmpty()) {
+            meowEditPressed = false;
+            return false;
+        }
+        int x = (int) getEventX(event);
+        int y = (int) getEventY(event);
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            if (meowEditBounds.contains(x, y)) {
+                meowEditPressed = true;
+                return true;
+            }
+        } else if (event.getAction() == MotionEvent.ACTION_UP) {
+            if (meowEditPressed) {
+                meowEditPressed = false;
+                if (meowEditBounds.contains(x, y)) {
+                    playSoundEffect(SoundEffectConstants.CLICK);
+                    showMeowEditHistory();
+                }
+                return true;
+            }
+        } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+            meowEditPressed = false;
+        }
+        return meowEditPressed;
+    }
+
+    private void showMeowEditHistory() {
+        if (currentMessageObject == null) {
+            return;
+        }
+        ArrayList<String> history = MeowHistory.history(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId());
+        if (history.isEmpty()) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < history.size(); i++) {
+            if (i > 0) {
+                sb.append("\n\n");
+            }
+            sb.append(i + 1).append(". ").append(history.get(i));
+        }
+        new android.app.AlertDialog.Builder(getContext())
+            .setTitle("היסטוריית עריכות")
+            .setMessage(sb.toString())
+            .setPositiveButton("סגור", null)
+            .show();
     }
 
     private void drawTimeInternal(Canvas canvas, float alpha, boolean fromParent, float timeX, StaticLayout timeLayout, float timeWidth, boolean drawSelectionBackground) {

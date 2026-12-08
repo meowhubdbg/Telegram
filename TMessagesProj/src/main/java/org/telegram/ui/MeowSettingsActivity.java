@@ -1,0 +1,580 @@
+package org.telegram.ui;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.MeowSettings;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.R;
+import org.telegram.messenger.UserObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+
+import java.util.ArrayList;
+
+/**
+ * MeowGram settings screen (Hebrew). Plain programmatic layout on purpose:
+ * a ScrollView of switch / action rows bound to {@link MeowSettings}.
+ */
+public class MeowSettingsActivity extends BaseFragment {
+
+    private static final int MODE_GHOST = 1;
+    private static final int MODE_TYPING_HIDDEN = 2;
+    private static final int MODE_LOCKED = 3;
+    private static final int MODE_ALIAS = 4;
+
+    private static final String[] VOICE_EFFECT_NAMES = {"כבוי", "גבוה", "נמוך", "רובוט"};
+
+    private static final String[] ICON_CLASSES = {
+            "org.telegram.messenger.DefaultIcon",
+            "org.telegram.messenger.VintageIcon",
+            "org.telegram.messenger.AquaIcon",
+            "org.telegram.messenger.PremiumIcon",
+            "org.telegram.messenger.TurboIcon",
+            "org.telegram.messenger.NoxIcon"
+    };
+    private static final String[] ICON_NAMES = {
+            "ברירת מחדל", "וינטג׳", "אקווה", "פרימיום", "טורבו", "נוקס"
+    };
+
+    private LinearLayout contentLayout;
+
+    @Override
+    public View createView(Context context) {
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setTitle("הגדרות MeowGram");
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id == -1) {
+                    finishFragment();
+                }
+            }
+        });
+
+        FrameLayout frameLayout = new FrameLayout(context);
+        frameLayout.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+
+        ScrollView scrollView = new ScrollView(context);
+        scrollView.setFillViewport(true);
+        frameLayout.addView(scrollView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        contentLayout = new LinearLayout(context);
+        contentLayout.setOrientation(LinearLayout.VERTICAL);
+        contentLayout.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        contentLayout.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(24));
+        scrollView.addView(contentLayout, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        buildContent(context);
+        fragmentView = frameLayout;
+        return fragmentView;
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (contentLayout != null) {
+            buildContent(contentLayout.getContext());
+        }
+    }
+
+    private void buildContent(Context context) {
+        contentLayout.removeAllViews();
+
+        addHeader(context, "פרטיות");
+        addToggle(context, "הסתרת ״מחובר״",
+                "אחרים לא יראו שאתה מחובר, אבל אתה עדיין תראה אותם",
+                MeowSettings.KEY_HIDE_ONLINE);
+        addAction(context, "צ׳אטים רפאים",
+                pickerSubtitle(MODE_GHOST),
+                () -> showDialogPicker("צ׳אטים רפאים", MODE_GHOST));
+        addNote(context, "שים לב: כשאתה מסתיר את עצמך מאחרים, טלגרם עלולה להסתיר גם ממך את מצב החיבור של אחרים בגלל הדדיות.");
+        addAction(context, "הסתרת ״מקליד…״",
+                pickerSubtitle(MODE_TYPING_HIDDEN),
+                () -> showDialogPicker("הסתרת ״מקליד…״", MODE_TYPING_HIDDEN));
+        addToggle(context, "עיכוב אקראי לאישורי קריאה",
+                "אישור הקריאה יישלח אחרי עיכוב אקראי קצר",
+                MeowSettings.KEY_RANDOM_READ_DELAY);
+        addToggle(context, "״נראה לאחרונה״ לפי לוח זמנים",
+                "בשעות שתבחר תיראה לא מחובר",
+                MeowSettings.KEY_FAKE_LAST_SEEN);
+        addAction(context, "שעות אי־חיבור",
+                fakeHoursSubtitle(),
+                this::showFakeHoursDialog);
+        addToggle(context, "צילום מסך בצ׳אטים סודיים",
+                "אפשר לצלם מסך גם בצ׳אטים סודיים",
+                MeowSettings.KEY_SCREENSHOT_SECRET);
+        addToggle(context, "שמירת חד־פעמיות לגלריה פרטית",
+                "תמונות וסרטונים חד־פעמיים יישמרו לגלריה פרטית",
+                MeowSettings.KEY_SAVE_VIEW_ONCE);
+        addToggle(context, "שמירת מדיה מצ׳אטים וערוצים מוגבלים",
+                "אפשר לשמור ולהעביר מדיה גם כשזה חסום",
+                MeowSettings.KEY_RESTRICTED_SAVE);
+        addToggle(context, "הורדת מדיה אוטומטית למטמון",
+                "מדיה מצ׳אטים תורד מראש למטמון, כדי שלא תיעלם אם תימחק",
+                MeowSettings.KEY_AUTO_CACHE_MEDIA);
+
+        addHeader(context, "צ׳אטים");
+        addToggle(context, "כינויים מקומיים",
+                "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
+                MeowSettings.KEY_ALIASES);
+        addAction(context, "בחירת כינוי לצ׳אט",
+                pickerSubtitle(MODE_ALIAS),
+                () -> showDialogPicker("בחירת כינוי לצ׳אט", MODE_ALIAS));
+        addToggle(context, "נעילת צ׳אט בטביעת אצבע",
+                "צ׳אטים נבחרים יידרשו טביעת אצבע בפתיחה",
+                MeowSettings.KEY_CHAT_LOCK);
+        addAction(context, "בחירת צ׳אטים לנעילה",
+                pickerSubtitle(MODE_LOCKED),
+                () -> showDialogPicker("בחירת צ׳אטים לנעילה", MODE_LOCKED));
+        addToggle(context, "חיפוש בלי היסטוריה",
+                "חיפושים לא יישמרו בהיסטוריית החיפוש",
+                MeowSettings.KEY_INCOGNITO_SEARCH);
+
+        addHeader(context, "אבטחה וכלים");
+        addToggle(context, "קוד חירום",
+                "קוד סודי לפעולת חירום מהירה",
+                MeowSettings.KEY_EMERGENCY);
+        addAction(context, "הגדרת קוד חירום",
+                MeowSettings.hasEmergencyCode() ? "מוגדר קוד חירום" : "לא מוגדר קוד",
+                this::showEmergencyCodeDialog);
+        addAction(context, "אפקט קול",
+                VOICE_EFFECT_NAMES[MeowSettings.voiceEffect()],
+                this::showVoiceEffectPicker);
+        addAction(context, "אייקון האפליקציה",
+                iconName(MeowSettings.iconChoice()),
+                this::showIconPicker);
+    }
+
+    // ---- row builders ----
+
+    private void addHeader(Context context, String text) {
+        TextView header = new TextView(context);
+        header.setText(text);
+        header.setTextSize(14);
+        header.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueText));
+        header.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(18),
+                AndroidUtilities.dp(20), AndroidUtilities.dp(6));
+        contentLayout.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addNote(Context context, String text) {
+        TextView note = new TextView(context);
+        note.setText(text);
+        note.setTextSize(13);
+        note.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        note.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(2),
+                AndroidUtilities.dp(20), AndroidUtilities.dp(10));
+        contentLayout.addView(note, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private LinearLayout makeRow(Context context, String title, String subtitle) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10),
+                AndroidUtilities.dp(20), AndroidUtilities.dp(10));
+        row.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+
+        LinearLayout texts = new LinearLayout(context);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView titleView = new TextView(context);
+        titleView.setText(title);
+        titleView.setTextSize(16);
+        titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        texts.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView subtitleView = new TextView(context);
+            subtitleView.setText(subtitle);
+            subtitleView.setTextSize(13);
+            subtitleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            texts.addView(subtitleView, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private void addRowWithDivider(LinearLayout row) {
+        contentLayout.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View divider = new View(row.getContext());
+        divider.setBackgroundColor(getThemedColor(Theme.key_divider));
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        dividerParams.setMarginStart(AndroidUtilities.dp(20));
+        contentLayout.addView(divider, dividerParams);
+    }
+
+    private void addToggle(Context context, String title, String subtitle, final String key) {
+        LinearLayout row = makeRow(context, title, subtitle);
+        final Switch switchView = new Switch(context);
+        switchView.setChecked(MeowSettings.getBool(key));
+        switchView.setOnCheckedChangeListener((buttonView, isChecked) ->
+                MeowSettings.setBool(key, isChecked));
+        row.addView(switchView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.setOnClickListener(v -> switchView.setChecked(!switchView.isChecked()));
+        addRowWithDivider(row);
+    }
+
+    private void addAction(Context context, String title, String subtitle, final Runnable action) {
+        LinearLayout row = makeRow(context, title, subtitle);
+        row.setOnClickListener(v -> action.run());
+        addRowWithDivider(row);
+    }
+
+    // ---- subtitles ----
+
+    private String fakeHoursSubtitle() {
+        int from = MeowSettings.fakeFromHour();
+        int to = MeowSettings.fakeToHour();
+        if (from == to) {
+            return "לא הוגדר חלון שעות";
+        }
+        return "מ־" + twoDigits(from) + ":00 עד " + twoDigits(to) + ":00";
+    }
+
+    private static String twoDigits(int value) {
+        return value < 10 ? "0" + value : String.valueOf(value);
+    }
+
+    private String pickerSubtitle(int mode) {
+        ArrayList<Long> ids = recentDialogIds();
+        if (ids.isEmpty()) {
+            return "לחץ לבחירת צ׳אטים";
+        }
+        int count = 0;
+        for (long id : ids) {
+            if (isSelected(mode, id)) {
+                count++;
+            }
+        }
+        return count == 0 ? "לא נבחרו צ׳אטים" : "נבחרו " + count + " צ׳אטים";
+    }
+
+    private static boolean isSelected(int mode, long dialogId) {
+        switch (mode) {
+            case MODE_GHOST:
+                return MeowSettings.isGhostDialog(dialogId);
+            case MODE_TYPING_HIDDEN:
+                return MeowSettings.isTypingHiddenDialog(dialogId);
+            case MODE_LOCKED:
+                return MeowSettings.isLockedDialog(dialogId);
+            case MODE_ALIAS:
+                return !MeowSettings.alias(dialogId).isEmpty();
+            default:
+                return false;
+        }
+    }
+
+    private String iconName(String iconClass) {
+        for (int i = 0; i < ICON_CLASSES.length; i++) {
+            if (ICON_CLASSES[i].equals(iconClass)) {
+                return ICON_NAMES[i];
+            }
+        }
+        return ICON_NAMES[0];
+    }
+
+    // ---- recent dialogs ----
+
+    private ArrayList<Long> recentDialogIds() {
+        ArrayList<Long> ids = new ArrayList<>();
+        ArrayList<TLRPC.Dialog> dialogs =
+                MessagesController.getInstance(currentAccount).getAllDialogs();
+        if (dialogs == null) {
+            return ids;
+        }
+        for (TLRPC.Dialog dialog : dialogs) {
+            if (dialog == null || dialog.id == 0 || dialog.isFolder) {
+                continue;
+            }
+            ids.add(dialog.id);
+            if (ids.size() >= 50) {
+                break;
+            }
+        }
+        return ids;
+    }
+
+    private String dialogName(long dialogId) {
+        MessagesController controller = MessagesController.getInstance(currentAccount);
+        if (dialogId > 0) {
+            TLRPC.User user = controller.getUser(dialogId);
+            if (user != null) {
+                String name = UserObject.getUserName(user);
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            }
+        } else {
+            TLRPC.Chat chat = controller.getChat(-dialogId);
+            if (chat != null && chat.title != null && !chat.title.isEmpty()) {
+                return chat.title;
+            }
+        }
+        return "צ׳אט " + dialogId;
+    }
+
+    private void showDialogPicker(final String title, final int mode) {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        final ArrayList<Long> ids = recentDialogIds();
+        if (ids.isEmpty()) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(context);
+            builder.setTitle(title);
+            builder.setMessage("אין צ׳אטים אחרונים להצגה. פתח את רשימת הצ׳אטים ונסה שוב.");
+            builder.setPositiveButton("הבנתי", null);
+            showDialog(builder.create());
+            return;
+        }
+        CharSequence[] items = new CharSequence[ids.size()];
+        for (int i = 0; i < ids.size(); i++) {
+            long id = ids.get(i);
+            String label = dialogName(id);
+            if (mode == MODE_ALIAS) {
+                String alias = MeowSettings.alias(id);
+                if (!alias.isEmpty()) {
+                    label = label + " — כינוי: " + alias;
+                }
+            } else if (isSelected(mode, id)) {
+                label = "✓ " + label;
+            }
+            items[i] = label;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle(title);
+        builder.setItems(items, (dialog, which) -> {
+            if (which < 0 || which >= ids.size()) {
+                return;
+            }
+            long dialogId = ids.get(which);
+            if (mode == MODE_ALIAS) {
+                showAliasDialog(dialogId);
+            } else {
+                boolean newValue = !isSelected(mode, dialogId);
+                if (mode == MODE_GHOST) {
+                    MeowSettings.setGhostDialog(dialogId, newValue);
+                } else if (mode == MODE_TYPING_HIDDEN) {
+                    MeowSettings.setTypingHiddenDialog(dialogId, newValue);
+                } else if (mode == MODE_LOCKED) {
+                    MeowSettings.setLockedDialog(dialogId, newValue);
+                }
+                buildContent(contentLayout.getContext());
+                showDialogPicker(title, mode);
+            }
+        });
+        builder.setNegativeButton("סגור", null);
+        showDialog(builder.create());
+    }
+
+    private void showAliasDialog(final long dialogId) {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        final EditText editText = new EditText(context);
+        editText.setHint("כינוי מקומי");
+        editText.setSingleLine(true);
+        editText.setText(MeowSettings.alias(dialogId));
+        editText.setSelection(editText.getText().length());
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("כינוי ל" + dialogName(dialogId));
+        builder.setMessage("השאר ריק כדי למחוק את הכינוי.");
+        builder.setView(editText);
+        builder.setPositiveButton("שמור", (dialog, which) -> {
+            MeowSettings.setAlias(dialogId, editText.getText().toString());
+            buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    // ---- fake hours ----
+
+    private void showFakeHoursDialog() {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        TextView fromLabel = new TextView(context);
+        fromLabel.setText("מהשעה (0–23)");
+        layout.addView(fromLabel);
+        final EditText fromEdit = new EditText(context);
+        fromEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        fromEdit.setSingleLine(true);
+        fromEdit.setText(String.valueOf(MeowSettings.fakeFromHour()));
+        layout.addView(fromEdit);
+
+        TextView toLabel = new TextView(context);
+        toLabel.setText("עד השעה (0–23)");
+        layout.addView(toLabel);
+        final EditText toEdit = new EditText(context);
+        toEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        toEdit.setSingleLine(true);
+        toEdit.setText(String.valueOf(MeowSettings.fakeToHour()));
+        layout.addView(toEdit);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("שעות אי־חיבור");
+        builder.setMessage("בחלון הזה תיראה לא מחובר. אפשר לחצות חצות, למשל מ־23 עד 7.");
+        builder.setView(layout);
+        builder.setPositiveButton("שמור", (dialog, which) -> {
+            Integer from = parseHour(fromEdit.getText().toString());
+            Integer to = parseHour(toEdit.getText().toString());
+            if (from == null || to == null) {
+                Toast.makeText(context, "יש להזין שעה בין 0 ל־23", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            MeowSettings.setFakeHours(from, to);
+            buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    private static Integer parseHour(String text) {
+        if (text == null) {
+            return null;
+        }
+        try {
+            int value = Integer.parseInt(text.trim());
+            return value >= 0 && value <= 23 ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    // ---- emergency code ----
+
+    private void showEmergencyCodeDialog() {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        final EditText editText = new EditText(context);
+        editText.setHint("קוד חירום");
+        editText.setSingleLine(true);
+        editText.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("קוד חירום");
+        builder.setMessage(MeowSettings.hasEmergencyCode()
+                ? "כבר מוגדר קוד. קוד חדש יחליף אותו; השאר ריק כדי למחוק."
+                : "הקוד נשמר מגובב בלבד, לא כטקסט גלוי.");
+        builder.setView(editText);
+        builder.setPositiveButton("שמור", (dialog, which) -> {
+            String code = editText.getText().toString();
+            MeowSettings.setEmergencyCode(code);
+            Toast.makeText(context,
+                    code.isEmpty() ? "קוד החירום נמחק" : "קוד החירום נשמר",
+                    Toast.LENGTH_SHORT).show();
+            buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    // ---- voice effect ----
+
+    private void showVoiceEffectPicker() {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        CharSequence[] items = new CharSequence[VOICE_EFFECT_NAMES.length];
+        int current = MeowSettings.voiceEffect();
+        for (int i = 0; i < VOICE_EFFECT_NAMES.length; i++) {
+            items[i] = i == current ? "✓ " + VOICE_EFFECT_NAMES[i] : VOICE_EFFECT_NAMES[i];
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("אפקט קול");
+        builder.setItems(items, (dialog, which) -> {
+            MeowSettings.setVoiceEffect(which);
+            buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    // ---- launcher icon ----
+
+    private void showIconPicker() {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        CharSequence[] items = new CharSequence[ICON_NAMES.length];
+        String current = MeowSettings.iconChoice();
+        for (int i = 0; i < ICON_NAMES.length; i++) {
+            items[i] = ICON_CLASSES[i].equals(current) ? "✓ " + ICON_NAMES[i] : ICON_NAMES[i];
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("אייקון האפליקציה");
+        builder.setItems(items, (dialog, which) -> {
+            if (which >= 0 && which < ICON_CLASSES.length) {
+                applyIcon(ICON_CLASSES[which]);
+            }
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    private void applyIcon(String chosenClass) {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        try {
+            PackageManager packageManager = context.getPackageManager();
+            String packageName = context.getPackageName();
+            for (String iconClass : ICON_CLASSES) {
+                ComponentName component = new ComponentName(packageName, iconClass);
+                int state = iconClass.equals(chosenClass)
+                        ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+                packageManager.setComponentEnabledSetting(
+                        component, state, PackageManager.DONT_KILL_APP);
+            }
+            MeowSettings.setIconChoice(chosenClass);
+            Toast.makeText(context,
+                    "האייקון עודכן. ייתכן שייקח רגע עד שיופיע במסך הבית.",
+                    Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(context, "לא הצלחתי לעדכן את האייקון", Toast.LENGTH_SHORT).show();
+        }
+        buildContent(contentLayout.getContext());
+    }
+}

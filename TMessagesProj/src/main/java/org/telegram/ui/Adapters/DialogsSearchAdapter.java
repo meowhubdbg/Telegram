@@ -40,6 +40,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.R;
@@ -701,6 +702,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     private boolean recentSearchAvailable() {
+        // MeowGram incognito search (#10): recent searches are not shown.
+        if (MeowSettings.incognitoSearch()) {
+            return false;
+        }
         return (
             dialogsType != DialogsActivity.DIALOGS_TYPE_ADD_USERS_TO &&
             dialogsType != DialogsActivity.DIALOGS_TYPE_USERS_ONLY &&
@@ -721,6 +726,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     public void loadRecentSearch() {
+        // MeowGram incognito search (#10): do not load recent searches.
+        if (MeowSettings.incognitoSearch()) {
+            return;
+        }
         if (dialogsType == DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER) {
             return;
         }
@@ -730,6 +739,11 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     public static void loadRecentSearch(int currentAccount, int dialogsType, OnRecentSearchLoaded callback) {
+        // MeowGram incognito search (#10): report an empty recent list.
+        if (MeowSettings.incognitoSearch()) {
+            AndroidUtilities.runOnUIThread(() -> callback.setRecentSearch(new ArrayList<>(), new LongSparseArray<>()));
+            return;
+        }
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
             try {
                 SQLiteCursor cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized("SELECT did, date FROM search_recent WHERE 1");
@@ -837,6 +851,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     public void putRecentSearch(final long did, TLObject object) {
+        // MeowGram incognito search (#10): never record recent searches.
+        if (MeowSettings.incognitoSearch()) {
+            return;
+        }
         RecentSearchObject recentSearchObject = recentSearchObjectsById.get(did);
         if (recentSearchObject == null) {
             recentSearchObject = new RecentSearchObject();
@@ -854,6 +872,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     public static void putRecentSearch(int currentAccount, long did) {
+        // MeowGram incognito search (#10): never record recent searches.
+        if (MeowSettings.incognitoSearch()) {
+            return;
+        }
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
             try {
                 SQLitePreparedStatement state = MessagesStorage.getInstance(currentAccount).getDatabase().executeFast("REPLACE INTO search_recent VALUES(?, ?)");
@@ -2346,6 +2368,12 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     public void filterRecent(String query) {
         filteredRecentQuery = query;
         filtered2RecentSearchObjects.clear();
+        // MeowGram incognito search (#10): even if recent searches were
+        // loaded before the toggle, they must not surface in results.
+        if (MeowSettings.incognitoSearch()) {
+            filteredRecentSearchObjects.clear();
+            return;
+        }
         if (TextUtils.isEmpty(query)) {
             filteredRecentSearchObjects.clear();
             final int count = recentSearchObjects.size();
