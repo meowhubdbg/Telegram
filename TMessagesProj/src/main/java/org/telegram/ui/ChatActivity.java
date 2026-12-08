@@ -8890,8 +8890,8 @@ public class ChatActivity extends BaseFragment implements
         chatScrollHelper.setAnimationCallback(chatScrollHelperCallback);
 
         flagSecure = new FlagSecureReason(getParentActivity().getWindow(), () ->
-            (currentEncryptedChat != null && !MeowSettings.screenshotSecret()) ||
-            isPeerNoForwards()
+            !MeowSettings.screenshotSecret() &&
+            (currentEncryptedChat != null || isPeerNoForwards())
         );
 
         if (oldMessage != null) {
@@ -47907,7 +47907,7 @@ public class ChatActivity extends BaseFragment implements
             boolean meowRestricted = isPeerNoForwards() || selectedObject.messageOwner.noforwards;
             boolean meowHasMedia = selectedObject.getDocument() != null || selectedObject.isPhoto();
             if (meowHasMedia && ((MeowSettings.saveViewOnce() && meowSecretMedia) || (MeowSettings.restrictedSave() && meowRestricted))) {
-                items.add("שמור לגלריה פרטית");
+                items.add("שמור לגלריה (MeowGram)");
                 options.add(OPTION_MEOW_SAVE_PRIVATE);
                 icons.add(R.drawable.msg_download);
             }
@@ -47979,84 +47979,9 @@ public class ChatActivity extends BaseFragment implements
      * not downloaded yet, start the download and ask the user to retry.
      */
     private void meowSaveToPrivateGallery(final MessageObject messageObject) {
-        if (messageObject == null || messageObject.messageOwner == null || getParentActivity() == null) {
-            return;
-        }
-        File source = null;
-        boolean encrypted = false;
-        if (!TextUtils.isEmpty(messageObject.messageOwner.attachPath)) {
-            File f = new File(messageObject.messageOwner.attachPath);
-            if (f.exists()) {
-                source = f;
-            }
-        }
-        if (source == null) {
-            File f = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
-            if (f != null && f.exists()) {
-                source = f;
-            } else if (f != null) {
-                File enc = new File(f.getAbsolutePath() + ".enc");
-                if (enc.exists()) {
-                    source = enc;
-                    encrypted = true;
-                }
-            }
-        }
-        if (source == null) {
-            TLRPC.Document document = messageObject.getDocument();
-            if (document != null) {
-                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnce() || messageObject.isRoundOnce()) && messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0;
-                FileLoader.getInstance(currentAccount).loadFile(document, messageObject, FileLoader.PRIORITY_NORMAL, encrypt);
-            } else if (messageObject.photoThumbs != null && !messageObject.photoThumbs.isEmpty()) {
-                TLRPC.PhotoSize photo = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, AndroidUtilities.getPhotoSize());
-                if (photo != null) {
-                    FileLoader.getInstance(currentAccount).loadFile(ImageLocation.getForObject(photo, messageObject.photoThumbsObject), messageObject, null, FileLoader.PRIORITY_NORMAL, messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0);
-                }
-            }
-            Toast.makeText(getParentActivity(), "המדיה עדיין לא ירדה — מוריד, נסה שוב בעוד רגע", Toast.LENGTH_LONG).show();
-            return;
-        }
-        final File sourceFile = source;
-        final boolean sourceEncrypted = encrypted;
-        final android.app.Activity activity = getParentActivity();
-        new Thread(() -> {
-            boolean ok = false;
-            try {
-                File dir = new File(activity.getFilesDir(), "meow_private_gallery");
-                if (!dir.exists()) {
-                    dir.mkdirs();
-                }
-                String name = sourceFile.getName();
-                if (name.endsWith(".enc")) {
-                    name = name.substring(0, name.length() - 4);
-                }
-                File dest = new File(dir, messageObject.getDialogId() + "_" + messageObject.getId() + "_" + name);
-                InputStream in;
-                if (sourceEncrypted) {
-                    String plainName = sourceFile.getName();
-                    if (plainName.endsWith(".enc")) {
-                        plainName = plainName.substring(0, plainName.length() - 4);
-                    }
-                    File key = new File(FileLoader.getInternalCacheDir(), plainName + ".enc.key");
-                    in = new EncryptedFileInputStream(sourceFile, key);
-                } else {
-                    in = new FileInputStream(sourceFile);
-                }
-                try (InputStream input = in; FileOutputStream out = new FileOutputStream(dest)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    int read;
-                    while ((read = input.read(buffer)) > 0) {
-                        out.write(buffer, 0, read);
-                    }
-                }
-                ok = dest.exists() && dest.length() > 0;
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
-            final boolean success = ok;
-            AndroidUtilities.runOnUIThread(() ->
-                Toast.makeText(activity, success ? "נשמר לגלריה הפרטית" : "השמירה נכשלה", Toast.LENGTH_LONG).show());
-        }).start();
+        // Meow fix: save to the system gallery (Pictures/Movies/Download /MeowGram)
+        // and wait for the download instead of failing / hiding in app-private storage.
+        org.telegram.messenger.MeowMediaSaver.save(getParentActivity(), currentAccount, messageObject);
     }
 
     private boolean showWelcomeMessageRevertOption(MessageObject messageObject) {

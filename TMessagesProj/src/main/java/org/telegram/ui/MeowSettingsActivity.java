@@ -120,13 +120,13 @@ public class MeowSettingsActivity extends BaseFragment {
                 fakeHoursSubtitle(),
                 this::showFakeHoursDialog);
         addToggle(context, "צילום מסך בצ׳אטים סודיים",
-                "אפשר לצלם מסך גם בצ׳אטים סודיים",
+                "אפשר לצלם מסך בצ׳אטים סודיים ובמדיה חד־פעמית (עוקף גם חסימת צילום של קוד הנעילה)",
                 MeowSettings.KEY_SCREENSHOT_SECRET);
-        addToggle(context, "שמירת חד־פעמיות לגלריה פרטית",
-                "תמונות וסרטונים חד־פעמיים יישמרו לגלריה פרטית",
+        addToggle(context, "שמירת חד־פעמיות לגלריה",
+                "בפתיחת תמונה/סרטון/קול חד־פעמיים הם יישמרו אוטומטית לגלריה בתיקייה MeowGram",
                 MeowSettings.KEY_SAVE_VIEW_ONCE);
         addToggle(context, "שמירת מדיה מצ׳אטים וערוצים מוגבלים",
-                "אפשר לשמור ולהעביר מדיה גם כשזה חסום",
+                "כפתור שמירה לגלריה (תיקייה MeowGram) גם בצ׳אטים וערוצים מוגבלים",
                 MeowSettings.KEY_RESTRICTED_SAVE);
         addToggle(context, "הורדת מדיה אוטומטית למטמון",
                 "מדיה מצ׳אטים תורד מראש למטמון, כדי שלא תיעלם אם תימחק",
