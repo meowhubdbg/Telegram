@@ -14909,7 +14909,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             if (DialogObject.isEncryptedDialog(currentDialogId) && !isEmbedVideo || noforwards) {
                 setItemVisible(sendItem, false, false);
             }
-            if (isEmbedVideo || (newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 && !org.telegram.messenger.MeowSettings.saveViewOnce() && !org.telegram.messenger.MeowSettings.restrictedSave()) || noforwards) {
+            if (isEmbedVideo || (newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 && !org.telegram.messenger.MeowSettings.saveViewOnce() && !org.telegram.messenger.MeowSettings.ignoreViewOnce() && !org.telegram.messenger.MeowSettings.restrictedSave()) || noforwards) {
                 allowShare = false;
                 galleryButton.setVisibility(View.GONE);
                 galleryGap.setVisibility(View.GONE);
@@ -17559,6 +17559,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
     public boolean openPhoto(final MessageObject messageObject, final TLRPC.FileLocation fileLocation, final ImageLocation imageLocation, final ImageLocation videoLocation, final ArrayList<MessageObject> messages, final ArrayList<SecureDocument> documents, final List<Object> photos, final int index, final PhotoViewerProvider provider, ChatActivity chatActivity, long dialogId, long mDialogId, long topicId, boolean fullScreenVideo, PageBlocksAdapter pageBlocksAdapter, Integer embedSeekTime) {
         if (parentActivity == null || isVisible || provider == null && checkAnimation() || messageObject == null && fileLocation == null && messages == null && photos == null && documents == null && imageLocation == null && pageBlocksAdapter == null) {
             return false;
+        }
+        // MeowGram: with ignore-view-once the media opens here instead of the
+        // secret viewer, so keep the separate save-to-gallery toggle working.
+        if (org.telegram.messenger.MeowSettings.saveViewOnce() && messageObject != null && messageObject.isSecretMediaRaw()) {
+            org.telegram.messenger.MeowMediaSaver.save(parentActivity, currentAccount, messageObject);
         }
 
         final PlaceProviderObject object = provider.getPlaceForPhoto(messageObject, fileLocation, index, true, false);

@@ -125,6 +125,9 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "שמירת חד־פעמיות לגלריה",
                 "בפתיחת תמונה/סרטון/קול חד־פעמיים הם יישמרו אוטומטית לגלריה בתיקייה MeowGram",
                 MeowSettings.KEY_SAVE_VIEW_ONCE);
+        addToggle(context, "התעלם מחד־פעמי",
+                "מדיה חד־פעמית תתנהג כמו מדיה רגילה: אפשר להיכנס אליה שוב ושוב, בלי טיימר ובלי היעלמות אחרי צפייה",
+                MeowSettings.KEY_IGNORE_VIEW_ONCE);
         addToggle(context, "שמירת מדיה מצ׳אטים וערוצים מוגבלים",
                 "כפתור שמירה לגלריה (תיקייה MeowGram) גם בצ׳אטים וערוצים מוגבלים",
                 MeowSettings.KEY_RESTRICTED_SAVE);

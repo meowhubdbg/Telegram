@@ -109,7 +109,7 @@ public class MeowMediaSaver {
         try {
             TLRPC.Document document = messageObject.getDocument();
             if (document != null) {
-                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnce() || messageObject.isRoundOnce())
+                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnceRaw() || messageObject.isRoundOnceRaw())
                         && messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0;
                 FileLoader.getInstance(currentAccount).loadFile(document, messageObject, FileLoader.PRIORITY_NORMAL, encrypt);
             } else if (messageObject.photoThumbs != null && !messageObject.photoThumbs.isEmpty()) {

@@ -21,6 +21,7 @@ public class MeowSettings {
     public static final String KEY_RANDOM_READ_DELAY = "random_read_delay";
     public static final String KEY_SCREENSHOT_SECRET = "screenshot_secret";
     public static final String KEY_SAVE_VIEW_ONCE = "save_view_once";
+    public static final String KEY_IGNORE_VIEW_ONCE = "ignore_view_once";
     public static final String KEY_FAKE_LAST_SEEN = "fake_last_seen";
     public static final String KEY_ALIASES = "aliases";
     public static final String KEY_EMERGENCY = "emergency";
@@ -77,6 +78,10 @@ public class MeowSettings {
 
     public static boolean saveViewOnce() {
         return getBool(KEY_SAVE_VIEW_ONCE);
+    }
+
+    public static boolean ignoreViewOnce() {
+        return getBool(KEY_IGNORE_VIEW_ONCE);
     }
 
     public static boolean fakeLastSeen() {

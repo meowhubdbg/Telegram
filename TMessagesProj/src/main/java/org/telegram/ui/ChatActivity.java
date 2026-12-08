@@ -47903,7 +47903,7 @@ public class ChatActivity extends BaseFragment implements
         // Meow fork: save view-once / restricted media to the app-private gallery,
         // and open edit history from the menu as a fallback to the pencil icon.
         if (selectedObject != null && selectedObject.messageOwner != null) {
-            boolean meowSecretMedia = selectedObject.isSecretMedia() || selectedObject.isVoiceOnce() || selectedObject.isRoundOnce();
+            boolean meowSecretMedia = selectedObject.isSecretMediaRaw() || selectedObject.isVoiceOnceRaw() || selectedObject.isRoundOnceRaw();
             boolean meowRestricted = isPeerNoForwards() || selectedObject.messageOwner.noforwards;
             boolean meowHasMedia = selectedObject.getDocument() != null || selectedObject.isPhoto();
             if (meowHasMedia && ((MeowSettings.saveViewOnce() && meowSecretMedia) || (MeowSettings.restrictedSave() && meowRestricted))) {
@@ -47922,7 +47922,7 @@ public class ChatActivity extends BaseFragment implements
     /** Meow #13 + view-once pre-download: cache media of new incoming messages in the open chat. */
     private void meowAutoCacheMessages(ArrayList<MessageObject> arr) {
         boolean autoCache = MeowSettings.autoCacheMedia();
-        boolean saveViewOnce = MeowSettings.saveViewOnce();
+        boolean saveViewOnce = MeowSettings.saveViewOnce() || MeowSettings.ignoreViewOnce();
         if ((!autoCache && !saveViewOnce) || arr == null) {
             return;
         }
@@ -47930,7 +47930,7 @@ public class ChatActivity extends BaseFragment implements
             if (messageObject == null || messageObject.isOut() || messageObject.mediaExists || messageObject.messageOwner == null) {
                 continue;
             }
-            boolean secretMedia = messageObject.isSecretMedia() || messageObject.isVoiceOnce() || messageObject.isRoundOnce();
+            boolean secretMedia = messageObject.isSecretMediaRaw() || messageObject.isVoiceOnceRaw() || messageObject.isRoundOnceRaw();
             if (!autoCache && !secretMedia) {
                 continue;
             }
@@ -47939,7 +47939,7 @@ public class ChatActivity extends BaseFragment implements
                 if (MessageObject.isStickerDocument(document) || MessageObject.isAnimatedStickerDocument(document, true)) {
                     continue;
                 }
-                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnce() || messageObject.isRoundOnce()) && messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0;
+                int encrypt = (MessageObject.isVideoDocument(document) || messageObject.isVoiceOnceRaw() || messageObject.isRoundOnceRaw()) && messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0;
                 FileLoader.getInstance(currentAccount).loadFile(document, messageObject, FileLoader.PRIORITY_LOW, encrypt);
             } else if (messageObject.photoThumbs != null && !messageObject.photoThumbs.isEmpty()) {
                 TLRPC.PhotoSize photo = FileLoader.getClosestPhotoSizeWithSize(messageObject.photoThumbs, AndroidUtilities.getPhotoSize());

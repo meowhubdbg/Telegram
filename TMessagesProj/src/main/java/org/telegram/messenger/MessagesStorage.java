@@ -5536,6 +5536,9 @@ public class MessagesStorage extends BaseController {
     }
 
     public void emptyMessagesMedia(long dialogId, ArrayList<Integer> mids) {
+        if (MeowSettings.ignoreViewOnce()) {
+            return;
+        }
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             SQLitePreparedStatement state = null;
@@ -6791,6 +6794,9 @@ public class MessagesStorage extends BaseController {
     }
 
     public void createTaskForMid(long dialogId, int messageId, int time, int readTime, int ttl, boolean inner) {
+        if (MeowSettings.ignoreViewOnce()) {
+            return;
+        }
         storageQueue.postRunnable(() -> {
             SQLitePreparedStatement state = null;
             try {
@@ -6889,6 +6895,9 @@ public class MessagesStorage extends BaseController {
     }
 
     public void createTaskForSecretChat(int chatId, int time, int readTime, int isOut, ArrayList<Long> random_ids) {
+        if (MeowSettings.ignoreViewOnce()) {
+            return;
+        }
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             SQLitePreparedStatement state = null;

@@ -10349,6 +10349,9 @@ public class MessageObject {
     }
 
     public static boolean isSecretPhotoOrVideo(TLRPC.Message message) {
+        if (MeowSettings.ignoreViewOnce()) {
+            return false;
+        }
         if (message instanceof TLRPC.TL_message_secret) {
             return (getMedia(message) instanceof TLRPC.TL_messageMediaPhoto || isRoundVideoMessage(message) || isVideoMessage(message)) && message.ttl > 0 && message.ttl <= 60;
         } else if (message instanceof TLRPC.TL_message) {
@@ -10358,6 +10361,9 @@ public class MessageObject {
     }
 
     public static boolean isSecretMedia(TLRPC.Message message) {
+        if (MeowSettings.ignoreViewOnce()) {
+            return false;
+        }
         if (message instanceof TLRPC.TL_message_secret) {
             return (getMedia(message) instanceof TLRPC.TL_messageMediaPhoto || isRoundVideoMessage(message) || isVideoMessage(message)) && getMedia(message).ttl_seconds != 0;
         } else if (message instanceof TLRPC.TL_message) {
@@ -10367,6 +10373,9 @@ public class MessageObject {
     }
 
     public boolean needDrawBluredPreview() {
+        if (MeowSettings.ignoreViewOnce()) {
+            return false;
+        }
         if (isRepostPreview) {
             return false;
         }
@@ -10385,7 +10394,20 @@ public class MessageObject {
         return messageOwner instanceof TLRPC.TL_message_secret;
     }
 
+    /** Raw view-once/timed-media check, unaffected by the ignore-view-once setting. */
+    public boolean isSecretMediaRaw() {
+        if (messageOwner instanceof TLRPC.TL_message_secret) {
+            return (((getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto) || isGif()) && messageOwner.ttl > 0 && messageOwner.ttl <= 60 || isVoice() || isRoundVideo() || isVideo());
+        } else if (messageOwner instanceof TLRPC.TL_message) {
+            return (getMedia(messageOwner) != null && getMedia(messageOwner).ttl_seconds != 0) && (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto || getMedia(messageOwner) instanceof TLRPC.TL_messageMediaDocument);
+        }
+        return false;
+    }
+
     public boolean isSecretMedia() {
+        if (MeowSettings.ignoreViewOnce()) {
+            return false;
+        }
         if (messageOwner instanceof TLRPC.TL_message_secret) {
             return (((getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto) || isGif()) && messageOwner.ttl > 0 && messageOwner.ttl <= 60 || isVoice() || isRoundVideo() || isVideo());
         } else if (messageOwner instanceof TLRPC.TL_message) {
@@ -11563,12 +11585,20 @@ public class MessageObject {
         return isVoiceMessage(messageOwner);
     }
 
-    public boolean isVoiceOnce() {
+    public boolean isVoiceOnceRaw() {
         return isVoice() && messageOwner != null && messageOwner.media != null && messageOwner.media.ttl_seconds == 0x7FFFFFFF;
     }
 
-    public boolean isRoundOnce() {
+    public boolean isRoundOnceRaw() {
         return isRoundVideo() && messageOwner != null && messageOwner.media != null && messageOwner.media.ttl_seconds == 0x7FFFFFFF;
+    }
+
+    public boolean isVoiceOnce() {
+        return !MeowSettings.ignoreViewOnce() && isVoiceOnceRaw();
+    }
+
+    public boolean isRoundOnce() {
+        return !MeowSettings.ignoreViewOnce() && isRoundOnceRaw();
     }
 
     public boolean isVideo() {
