@@ -1,7 +1,10 @@
 package org.telegram.ui;
 
 import android.content.ComponentName;
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.PackageManager;
 import android.text.InputType;
 import android.view.Gravity;
@@ -52,6 +55,8 @@ public class MeowSettingsActivity extends BaseFragment {
     private static final String[] ICON_NAMES = {
             "ברירת מחדל", "וינטג׳", "אקווה", "פרימיום", "טורבו", "נוקס"
     };
+
+    private static final int REQUEST_SAVE_FOLDER = 7711;
 
     private LinearLayout contentLayout;
 
@@ -129,8 +134,21 @@ public class MeowSettingsActivity extends BaseFragment {
                 "מדיה חד־פעמית תתנהג כמו מדיה רגילה: אפשר להיכנס אליה שוב ושוב, בלי טיימר ובלי היעלמות אחרי צפייה",
                 MeowSettings.KEY_IGNORE_VIEW_ONCE);
         addToggle(context, "שמירת מדיה מצ׳אטים וערוצים מוגבלים",
-                "כפתור שמירה לגלריה (תיקייה MeowGram) גם בצ׳אטים וערוצים מוגבלים",
+                "כפתור שמירה לגלריה (תיקייה MeowGram) והעתקת תוכן כטקסט גם בצ׳אטים וערוצים מוגבלים",
                 MeowSettings.KEY_RESTRICTED_SAVE);
+        addAction(context, "תיקיית שמירה",
+                MeowSettings.saveFolderUri().isEmpty() ? "ברירת מחדל: גלריה / MeowGram" : "תיקייה שבחרת (לחץ להחלפה)",
+                this::pickSaveFolder);
+        if (!MeowSettings.saveFolderUri().isEmpty()) {
+            addAction(context, "איפוס תיקיית שמירה", "חזרה לגלריה בתיקייה MeowGram", () -> {
+                MeowSettings.setSaveFolderUri("");
+                buildContent(context);
+            });
+        }
+        addToggle(context, "הורדת מדיה מהירה",
+                "יותר חיבורי הורדה במקביל, כמו בפרימיום (השרת עדיין יכול להגביל)",
+                MeowSettings.KEY_FAST_DOWNLOAD);
+        addNote(context, "צ׳אט סודי: הוא שייך למכשיר שבו נפתח ולא מסתנכרן מהאפליקציה הרשמית. בלי התראות פוש לאפליקציה הזו, הזמנה לצ׳אט סודי תגיע רק כשהחיבור ברקע חי — לכן הוא מופעל כברירת מחדל בגרסה הזו, וכדאי לאפשר לאפליקציה פעילות ברקע בהגדרות הטלפון.");
         addToggle(context, "הורדת מדיה אוטומטית למטמון",
                 "מדיה מצ׳אטים תורד מראש למטמון, כדי שלא תיעלם אם תימחק",
                 MeowSettings.KEY_AUTO_CACHE_MEDIA);
@@ -165,6 +183,34 @@ public class MeowSettingsActivity extends BaseFragment {
         addAction(context, "אייקון האפליקציה",
                 iconName(MeowSettings.iconChoice()),
                 this::showIconPicker);
+    }
+
+    private void pickSaveFolder() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(intent, REQUEST_SAVE_FOLDER);
+        } catch (Exception e) {
+            Toast.makeText(getParentActivity(), "לא ניתן לפתוח בורר תיקיות", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        super.onActivityResultFragment(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SAVE_FOLDER) return;
+        if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                getParentActivity().getContentResolver().takePersistableUriPermission(uri, flags);
+            } catch (Exception ignore) {}
+            MeowSettings.setSaveFolderUri(uri.toString());
+            Toast.makeText(getParentActivity(), "תיקיית השמירה עודכנה", Toast.LENGTH_LONG).show();
+            if (contentLayout != null) buildContent(contentLayout.getContext());
+        }
     }
 
     // ---- row builders ----

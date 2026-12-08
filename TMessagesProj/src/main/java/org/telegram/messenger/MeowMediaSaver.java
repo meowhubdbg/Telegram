@@ -5,9 +5,11 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.webkit.MimeTypeMap;
+import android.widget.EditText;
 import android.widget.Toast;
 
 import org.telegram.messenger.secretmedia.EncryptedFileInputStream;
@@ -30,6 +32,41 @@ import java.util.ArrayList;
 public class MeowMediaSaver {
 
     public static void save(final Context context, final int currentAccount, final MessageObject messageObject) {
+        save(context, currentAccount, messageObject, null);
+    }
+
+    /** Save-as: ask for a file name first, then save under that name. */
+    public static void saveAs(final Context context, final int currentAccount, final MessageObject messageObject) {
+        if (context == null || messageObject == null) return;
+        final EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setText(suggestedName(messageObject));
+        input.setSelection(input.getText().length());
+        new android.app.AlertDialog.Builder(context)
+                .setTitle("שמור בשם")
+                .setView(input)
+                .setPositiveButton("שמור", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    save(context, currentAccount, messageObject, name.isEmpty() ? null : name);
+                })
+                .setNegativeButton("ביטול", null)
+                .show();
+    }
+
+    private static String suggestedName(MessageObject messageObject) {
+        String name = "";
+        try {
+            TLRPC.Document document = messageObject.getDocument();
+            if (document != null) name = FileLoader.getDocumentFileName(document);
+        } catch (Exception ignore) {}
+        if (TextUtils.isEmpty(name)) {
+            name = "meowgram_" + messageObject.getId()
+                    + (messageObject.isPhoto() ? ".jpg" : messageObject.isVideo() || messageObject.isRoundVideo() ? ".mp4" : messageObject.isVoice() ? ".ogg" : "");
+        }
+        return name;
+    }
+
+    public static void save(final Context context, final int currentAccount, final MessageObject messageObject, final String customName) {
         if (context == null || messageObject == null || messageObject.messageOwner == null) {
             return;
         }
@@ -50,7 +87,7 @@ public class MeowMediaSaver {
                 if (file == null) {
                     result = "השמירה נכשלה: המדיה לא ירדה למכשיר. פתח אותה קודם ונסה שוב";
                 } else {
-                    result = copyToGallery(context, messageObject, file);
+                    result = copyToGallery(context, messageObject, file, customName);
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -145,7 +182,7 @@ public class MeowMediaSaver {
         throw new IllegalStateException("מפתח הפענוח של המדיה לא נמצא במכשיר");
     }
 
-    private static String copyToGallery(Context context, MessageObject messageObject, File source) throws Exception {
+    private static String copyToGallery(Context context, MessageObject messageObject, File source, String customName) throws Exception {
         String name = source.getName();
         if (name.endsWith(".enc")) {
             name = name.substring(0, name.length() - 4);
@@ -153,7 +190,11 @@ public class MeowMediaSaver {
         if (!name.contains(".")) {
             name += messageObject.isPhoto() ? ".jpg" : messageObject.isVideo() || messageObject.isRoundVideo() ? ".mp4" : messageObject.isVoice() ? ".ogg" : "";
         }
-        String displayName = "meowgram_" + Math.abs(messageObject.getDialogId()) + "_" + messageObject.getId() + "_" + name;
+        String displayName = !TextUtils.isEmpty(customName) ? customName
+                : "meowgram_" + Math.abs(messageObject.getDialogId()) + "_" + messageObject.getId() + "_" + name;
+        if (!displayName.contains(".") && name.contains(".")) {
+            displayName += name.substring(name.lastIndexOf('.'));
+        }
         String extension = "";
         int dot = displayName.lastIndexOf('.');
         if (dot >= 0) {
@@ -165,6 +206,27 @@ public class MeowMediaSaver {
         }
         boolean isImage = mime != null && mime.startsWith("image/");
         boolean isVideo = mime != null && mime.startsWith("video/");
+
+        String folderUri = MeowSettings.saveFolderUri();
+        if (!TextUtils.isEmpty(folderUri)) {
+            try {
+                Uri treeUri = Uri.parse(folderUri);
+                String treeId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeId);
+                Uri dest = DocumentsContract.createDocument(context.getContentResolver(), parent,
+                        TextUtils.isEmpty(mime) ? "application/octet-stream" : mime, displayName);
+                if (dest == null) throw new IllegalStateException("createDocument returned null");
+                try (InputStream in = openSource(source);
+                     OutputStream out = context.getContentResolver().openOutputStream(dest)) {
+                    if (out == null) throw new IllegalStateException("openOutputStream returned null");
+                    copy(in, out);
+                }
+                return "נשמר לתיקייה שבחרת: " + displayName;
+            } catch (Exception e) {
+                FileLog.e(e);
+                // fall through to the default gallery folder below
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= 29) {
             Uri collection = isImage ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI

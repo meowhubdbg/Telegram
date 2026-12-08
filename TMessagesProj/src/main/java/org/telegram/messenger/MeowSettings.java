@@ -29,6 +29,8 @@ public class MeowSettings {
     public static final String KEY_INCOGNITO_SEARCH = "incognito_search";
     public static final String KEY_AUTO_CACHE_MEDIA = "auto_cache_media";
     public static final String KEY_RESTRICTED_SAVE = "restricted_save";
+    public static final String KEY_FAST_DOWNLOAD = "fast_download";
+    private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
 
     private static final String PREFS_NAME = "meow_settings";
     private static final String KEY_FAKE_FROM_HOUR = "fake_from_hour";
@@ -110,6 +112,25 @@ public class MeowSettings {
 
     public static boolean restrictedSave() {
         return getBool(KEY_RESTRICTED_SAVE);
+    }
+
+    public static boolean fastDownload() {
+        return getBool(KEY_FAST_DOWNLOAD);
+    }
+
+    /** SAF tree URI of the user-chosen save folder, or "" for the default gallery folder. */
+    public static String saveFolderUri() {
+        SharedPreferences p = prefs();
+        if (p == null) return "";
+        String v = p.getString(KEY_SAVE_FOLDER_URI, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setSaveFolderUri(String uri) {
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        if (uri == null || uri.isEmpty()) p.edit().remove(KEY_SAVE_FOLDER_URI).apply();
+        else p.edit().putString(KEY_SAVE_FOLDER_URI, uri).apply();
     }
 
     // ---- per-dialog flags ----

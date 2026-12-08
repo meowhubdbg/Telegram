@@ -1309,6 +1309,8 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_GIFT_ONCHAIN_OFFER_DECLINE = 119;
     public final static int OPTION_MEOW_SAVE_PRIVATE = 120;
     public final static int OPTION_MEOW_EDIT_HISTORY = 121;
+    public final static int OPTION_MEOW_COPY_TEXT = 122;
+    public final static int OPTION_MEOW_SAVE_AS = 123;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -35113,8 +35115,32 @@ public class ChatActivity extends BaseFragment implements
                 meowSaveToPrivateGallery(selectedObject);
                 break;
             }
+            case OPTION_MEOW_SAVE_AS: {
+                org.telegram.messenger.MeowMediaSaver.saveAs(getParentActivity(), currentAccount, selectedObject);
+                break;
+            }
             case OPTION_MEOW_EDIT_HISTORY: {
                 meowShowEditHistory(selectedObject);
+                break;
+            }
+            case OPTION_MEOW_COPY_TEXT: {
+                CharSequence meowText = getMessageCaption(selectedObject, selectedObjectGroup);
+                if (TextUtils.isEmpty(meowText) && selectedObject.messageOwner != null
+                        && !TextUtils.isEmpty(selectedObject.messageOwner.message)) {
+                    meowText = selectedObject.messageOwner.message;
+                }
+                if (TextUtils.isEmpty(meowText)) {
+                    meowText = getMessageContent(selectedObject, 0, false);
+                }
+                if (!TextUtils.isEmpty(meowText) && AndroidUtilities.addToClipboard(meowText)) {
+                    BulletinFactory.of(ChatActivity.this)
+                        .createSimpleBulletin(R.raw.contact_check, "הטקסט הועתק")
+                        .show();
+                } else {
+                    BulletinFactory.of(ChatActivity.this)
+                        .createSimpleBulletin(R.raw.e_hand_2, "אין טקסט להעתקה בהודעה הזו")
+                        .show();
+                }
                 break;
             }
             case OPTION_SAVE_TO_GALLERY: {
@@ -47910,6 +47936,17 @@ public class ChatActivity extends BaseFragment implements
                 items.add("שמור לגלריה (MeowGram)");
                 options.add(OPTION_MEOW_SAVE_PRIVATE);
                 icons.add(R.drawable.msg_download);
+                items.add("שמור בשם… (MeowGram)");
+                options.add(OPTION_MEOW_SAVE_AS);
+                icons.add(R.drawable.msg_download);
+            }
+            if (MeowSettings.restrictedSave() && meowRestricted
+                    && (selectedObject.type == MessageObject.TYPE_TEXT || selectedObject.type == MessageObject.TYPE_ARTICLE
+                        || getMessageCaption(selectedObject, selectedObjectGroup) != null
+                        || !TextUtils.isEmpty(selectedObject.messageOwner.message))) {
+                items.add("העתק טקסט (MeowGram)");
+                options.add(OPTION_MEOW_COPY_TEXT);
+                icons.add(R.drawable.msg_copy);
             }
             if (MeowHistory.hasHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId())) {
                 items.add("היסטוריית עריכות");
