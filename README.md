@@ -44,3 +44,13 @@ You will require Android Studio 2025.1.4, Android NDK 27.2.12479018 and Android 
 ### Localization
 
 We moved all translations to https://translations.telegram.org/en/android/. Please use it.
+
+## MeowGram fork
+
+Unofficial personal fork of the official Telegram Android client (same design),
+with anti-delete (messages deleted by others stay visible, marked "🗑 הודעה זו נמחקה")
+and edit history (previous versions of edited messages are shown inside the message).
+Package `com.meow.telegram`, installs beside the official app. Built by GitHub Actions
+(`.github/workflows/build.yml`, arm64 only). Uses the dummy api_id/api_hash from upstream
+BuildVars and dummy Firebase config — replace with your own for publishing; push
+notifications may not work without your own Firebase project.

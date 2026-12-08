@@ -2090,6 +2090,9 @@ public class MessageObject {
             fromUser = getUser(users, sUsers, message.from_id.user_id);
         }
 
+        // Meow fork: show deleted marker / previous edited versions.
+        MeowHistory.apply(currentAccount, message);
+
         updateMessageText(users, chats, sUsers, sChats);
         setType();
         if (generateLayout) {

@@ -15779,35 +15779,72 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     protected void deleteMessagesByPush(long dialogId, ArrayList<Integer> ids, long channelId) {
-        getMessagesStorage().getStorageQueue().postRunnable(() -> {
-            AndroidUtilities.runOnUIThread(() -> {
-                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, ids, channelId, false);
-                if (channelId == 0) {
-                    for (int b = 0, size2 = ids.size(); b < size2; b++) {
-                        Integer id = ids.get(b);
-                        MessageObject obj = dialogMessagesByIds.get(id);
-                        if (obj != null) {
-                            obj.deleted = true;
+        // Meow fork anti-delete: keep the message locally, only mark it deleted.
+        meowHandleServerDeleted(channelId != 0 ? -channelId : dialogId, ids);
+    }
+
+    // Meow fork anti-delete: record server-side deletions and refresh the
+    // in-memory objects so the deleted marker shows immediately. The
+    // message itself is never removed from local storage.
+    private void meowHandleServerDeleted(long dialogId, ArrayList<Integer> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        for (Integer id : ids) {
+            if (id != null) {
+                MeowHistory.recordDeleted(currentAccount, dialogId, id);
+            }
+        }
+        final ArrayList<Integer> idsFinal = new ArrayList<>(ids);
+        AndroidUtilities.runOnUIThread(() -> {
+            LongSparseArray<ArrayList<MessageObject>> byDialog = new LongSparseArray<>();
+            for (int d = 0, dsize = dialogMessage.size(); d < dsize; d++) {
+                long did = dialogMessage.keyAt(d);
+                if (dialogId != 0 && did != dialogId) {
+                    continue;
+                }
+                ArrayList<MessageObject> objs = dialogMessage.valueAt(d);
+                if (objs == null) {
+                    continue;
+                }
+                for (int i = 0; i < objs.size(); i++) {
+                    MessageObject obj = objs.get(i);
+                    if (obj != null && idsFinal.contains(obj.getId())) {
+                        MessageObject replacement = new MessageObject(currentAccount, obj.messageOwner, true, true);
+                        objs.set(i, replacement);
+                        if (dialogMessagesByIds.get(obj.getId()) == obj) {
+                            dialogMessagesByIds.put(obj.getId(), replacement);
                         }
-                    }
-                } else {
-                    ArrayList<MessageObject> objs = dialogMessage.get(-channelId);
-                    if (objs != null) {
-                        for (int i = 0; i < objs.size(); ++i) {
-                            MessageObject obj = objs.get(i);
-                            for (int b = 0, size2 = ids.size(); b < size2; b++) {
-                                if (obj.getId() == ids.get(b)) {
-                                    obj.deleted = true;
-                                    break;
-                                }
-                            }
+                        ArrayList<MessageObject> arr = byDialog.get(did);
+                        if (arr == null) {
+                            arr = new ArrayList<>();
+                            byDialog.put(did, arr);
                         }
+                        arr.add(replacement);
                     }
                 }
-            });
-            getMessagesStorage().deletePushMessages(dialogId, ids);
-            ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(dialogId, ids, false, true, 0, 0);
-            getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, channelId, ids, dialogIds);
+            }
+            if (byDialog.size() == 0 && dialogId == 0) {
+                for (Integer id : idsFinal) {
+                    MessageObject obj = dialogMessagesByIds.get(id);
+                    if (obj != null) {
+                        long did = obj.getDialogId();
+                        MeowHistory.recordDeleted(currentAccount, did, id);
+                        MessageObject replacement = new MessageObject(currentAccount, obj.messageOwner, true, true);
+                        dialogMessagesByIds.put(id, replacement);
+                        ArrayList<MessageObject> arr = byDialog.get(did);
+                        if (arr == null) {
+                            arr = new ArrayList<>();
+                            byDialog.put(did, arr);
+                        }
+                        arr.add(replacement);
+                    }
+                }
+            }
+            for (int d = 0, dsize = byDialog.size(); d < dsize; d++) {
+                getNotificationCenter().postNotificationName(NotificationCenter.replaceMessagesObjects, byDialog.keyAt(d), byDialog.valueAt(d), false);
+            }
+            getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
         });
     }
 
@@ -17039,15 +17076,8 @@ public class MessagesController extends BaseController implements NotificationCe
                 dialogs_read_outbox_max.put(dialogId, Math.max(value, update.max_id));
             } else if (baseUpdate instanceof TL_update.TL_updateDeleteMessages) {
                 TL_update.TL_updateDeleteMessages update = (TL_update.TL_updateDeleteMessages) baseUpdate;
-                if (deletedMessages == null) {
-                    deletedMessages = new LongSparseArray<>();
-                }
-                ArrayList<Integer> arrayList = deletedMessages.get(0);
-                if (arrayList == null) {
-                    arrayList = new ArrayList<>();
-                    deletedMessages.put(0, arrayList);
-                }
-                arrayList.addAll(update.messages);
+                // Meow fork anti-delete: keep + mark instead of deleting.
+                meowHandleServerDeleted(0, update.messages);
             } else if (baseUpdate instanceof TL_update.TL_updateDeleteQuickReplyMessages) {
                 TL_update.TL_updateDeleteQuickReplyMessages update = (TL_update.TL_updateDeleteQuickReplyMessages) baseUpdate;
                 if (deletedQuickReplyMessages == null) {
@@ -17569,16 +17599,8 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d(baseUpdate + " channelId = " + update.channel_id);
                 }
-                if (deletedMessages == null) {
-                    deletedMessages = new LongSparseArray<>();
-                }
-                long dialogId = -update.channel_id;
-                ArrayList<Integer> arrayList = deletedMessages.get(dialogId);
-                if (arrayList == null) {
-                    arrayList = new ArrayList<>();
-                    deletedMessages.put(dialogId, arrayList);
-                }
-                arrayList.addAll(update.messages);
+                // Meow fork anti-delete: keep + mark instead of deleting.
+                meowHandleServerDeleted(-update.channel_id, update.messages);
             } else if (baseUpdate instanceof TL_update.TL_updateChannel) {
                 if (BuildVars.LOGS_ENABLED) {
                     TL_update.TL_updateChannel update = (TL_update.TL_updateChannel) baseUpdate;
@@ -17729,6 +17751,35 @@ public class MessagesController extends BaseController implements NotificationCe
                         }
                     }
                 });
+
+                // Meow fork anti-edit: save the previous version before it is overwritten.
+                if (!message.out) {
+                    String meowOldText = null;
+                    ArrayList<MessageObject> meowObjs = dialogMessage.get(message.dialog_id);
+                    if (meowObjs != null) {
+                        for (int i = 0; i < meowObjs.size(); i++) {
+                            if (meowObjs.get(i) != null && meowObjs.get(i).getId() == message.id) {
+                                meowOldText = meowObjs.get(i).messageOwner.message;
+                                break;
+                            }
+                        }
+                    }
+                    if (meowOldText == null) {
+                        MessageObject meowObj = dialogMessagesByIds.get(message.id);
+                        if (meowObj != null && meowObj.getDialogId() == message.dialog_id) {
+                            meowOldText = meowObj.messageOwner.message;
+                        }
+                    }
+                    if (meowOldText == null) {
+                        TLRPC.Message meowStored = getMessagesStorage().getMessage(message.dialog_id, message.id);
+                        if (meowStored != null) {
+                            meowOldText = meowStored.message;
+                        }
+                    }
+                    if (meowOldText != null) {
+                        MeowHistory.recordEdit(currentAccount, message.dialog_id, message.id, meowOldText, message.message);
+                    }
+                }
 
                 boolean isDialogCreated = createdDialogIds.contains(message.dialog_id);
                 MessageObject obj = new MessageObject(currentAccount, message, usersDict, chatsDict, isDialogCreated, isDialogCreated);
