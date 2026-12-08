@@ -6621,6 +6621,18 @@ public class MessagesStorage extends BaseController {
     }
 
     public void getNewTask(LongSparseArray<ArrayList<Integer>> oldTask, LongSparseArray<ArrayList<Integer>> oldTaskMedia) {
+        // MeowGram: ignore secret-chat self-destruct timers; drop every pending delete task.
+        if (MeowSettings.ignoreSelfDestruct()) {
+            storageQueue.postRunnable(() -> {
+                try {
+                    database.executeFast("DELETE FROM enc_tasks_v4").stepThis().dispose();
+                } catch (Exception e) {
+                    checkSQLException(e);
+                }
+                getMessagesController().processLoadedDeleteTask(0, null, null);
+            });
+            return;
+        }
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             try {

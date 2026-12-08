@@ -30,6 +30,7 @@ public class MeowSettings {
     public static final String KEY_AUTO_CACHE_MEDIA = "auto_cache_media";
     public static final String KEY_RESTRICTED_SAVE = "restricted_save";
     public static final String KEY_FAST_DOWNLOAD = "fast_download";
+    public static final String KEY_IGNORE_SELF_DESTRUCT = "ignore_self_destruct";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
 
     private static final String PREFS_NAME = "meow_settings";
@@ -112,6 +113,10 @@ public class MeowSettings {
 
     public static boolean restrictedSave() {
         return getBool(KEY_RESTRICTED_SAVE);
+    }
+
+    public static boolean ignoreSelfDestruct() {
+        return getBool(KEY_IGNORE_SELF_DESTRUCT);
     }
 
     public static boolean fastDownload() {

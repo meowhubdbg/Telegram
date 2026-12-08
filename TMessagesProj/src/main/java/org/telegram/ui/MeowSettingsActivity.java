@@ -145,6 +145,9 @@ public class MeowSettingsActivity extends BaseFragment {
                 buildContent(context);
             });
         }
+        addToggle(context, "התעלם מהשמדה עצמית בסודיים",
+                "הודעות בצ׳אט סודי לא יימחקו כשהטיימר נגמר, הן יישארו אצלך",
+                MeowSettings.KEY_IGNORE_SELF_DESTRUCT);
         addToggle(context, "הורדת מדיה מהירה",
                 "יותר חיבורי הורדה במקביל, כמו בפרימיום (השרת עדיין יכול להגביל)",
                 MeowSettings.KEY_FAST_DOWNLOAD);
