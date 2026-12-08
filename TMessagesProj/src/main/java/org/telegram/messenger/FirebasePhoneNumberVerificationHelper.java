@@ -197,8 +197,8 @@ public class FirebasePhoneNumberVerificationHelper {
 
         final TLRPC.TL_auth_initFirebasePnvLogin req =
                 new TLRPC.TL_auth_initFirebasePnvLogin();
-        req.api_id = BuildVars.APP_ID;
-        req.api_hash = BuildVars.APP_HASH;
+        req.api_id = BuildVars.getAppId();
+        req.api_hash = BuildVars.getAppHash();
         req.except_ids = UserConfig.getLoggedInAccountIds();
 
         final int requestId = ConnectionsManager.getInstance(currentAccount).sendRequestTyped(

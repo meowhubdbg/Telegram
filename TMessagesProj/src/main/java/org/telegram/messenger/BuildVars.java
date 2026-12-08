@@ -29,6 +29,44 @@ public class BuildVars {
     public static int APP_ID = 4;
     public static String APP_HASH = "014b35b6184100b085b0d0572f9b5103";
 
+    // MeowGram: the values above are the official app's published dummy pair.
+    // Telegram rejects them for a fork (different package/signature), and the
+    // official client silently swallows that error, so login just stops.
+    // Each user enters their own api_id/api_hash (from my.telegram.org) on
+    // first login; they are stored only on the device, never in the repo.
+    private static SharedPreferences apiPreferences() {
+        if (ApplicationLoader.applicationContext == null) {
+            return null;
+        }
+        return ApplicationLoader.applicationContext.getSharedPreferences("meowgram_api", Context.MODE_PRIVATE);
+    }
+
+    public static boolean hasCustomApiCredentials() {
+        SharedPreferences preferences = apiPreferences();
+        return preferences != null
+                && preferences.getInt("api_id", 0) > 0
+                && preferences.getString("api_hash", "").length() >= 16;
+    }
+
+    public static int getAppId() {
+        SharedPreferences preferences = apiPreferences();
+        int apiId = preferences != null ? preferences.getInt("api_id", 0) : 0;
+        return apiId > 0 ? apiId : APP_ID;
+    }
+
+    public static String getAppHash() {
+        SharedPreferences preferences = apiPreferences();
+        String apiHash = preferences != null ? preferences.getString("api_hash", "") : "";
+        return apiHash.length() >= 16 ? apiHash : APP_HASH;
+    }
+
+    public static void saveApiCredentials(int apiId, String apiHash) {
+        SharedPreferences preferences = apiPreferences();
+        if (preferences != null) {
+            preferences.edit().putInt("api_id", apiId).putString("api_hash", apiHash).commit();
+        }
+    }
+
     // SafetyNet key for Google Identity SDK, set it to empty to disable
     public static String SAFETYNET_KEY = "AIzaSyDqt8P-7F7CPCseMkOiVRgb1LY8RN1bvH8";
     public static String PLAYSTORE_APP_URL = "https://play.google.com/store/apps/details?id=org.telegram.messenger";
@@ -41,8 +79,8 @@ public class BuildVars {
     public static boolean IS_BILLING_UNAVAILABLE = false;
 
     // works only on official app ids, disable on your forks
-    public static boolean SUPPORTS_PASSKEYS = true;
-    public static boolean SUPPORTS_FPNV = true;
+    public static boolean SUPPORTS_PASSKEYS = false;
+    public static boolean SUPPORTS_FPNV = false;
 
     static {
         if (ApplicationLoader.applicationContext != null) {

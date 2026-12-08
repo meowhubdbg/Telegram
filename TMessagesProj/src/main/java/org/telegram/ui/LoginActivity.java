@@ -1199,6 +1199,60 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         showDialog(builder.create());
     }
 
+    // MeowGram: a fork cannot log in with the official app's published
+    // api_id/api_hash pair. The user enters their own pair (created at
+    // my.telegram.org -> API development tools); it is stored only on this
+    // device. The app restarts so the native connection layer, which reads
+    // the api_id once at startup, picks the new value up.
+    private void showApiCredentialsDialog() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        Context context = getParentActivity();
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int padding = AndroidUtilities.dp(20);
+        layout.setPadding(padding, AndroidUtilities.dp(8), padding, 0);
+
+        EditText apiIdField = new EditText(context);
+        apiIdField.setHint("api_id (מספר)");
+        apiIdField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        apiIdField.setSingleLine(true);
+        layout.addView(apiIdField);
+
+        EditText apiHashField = new EditText(context);
+        apiHashField.setHint("api_hash");
+        apiHashField.setInputType(InputType.TYPE_CLASS_TEXT);
+        apiHashField.setSingleLine(true);
+        layout.addView(apiHashField);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("נדרש מפתח API משלך");
+        builder.setMessage("טלגרם לא מאפשרת לפורק להתחבר עם המפתח של האפליקציה הרשמית.\n\nהיכנס מהדפדפן ל־my.telegram.org, התחבר עם המספר שלך, פתח API development tools והעתק לכאן את ה־api_id וה־api_hash שלך. אם כבר יש לך מפתח, השתמש בקיים.\n\nהמפתח נשמר רק בטלפון שלך. אחרי השמירה האפליקציה תופעל מחדש, ואז הזן שוב את המספר.");
+        builder.setView(layout);
+        builder.setPositiveButton("שמור והפעל מחדש", (dialog, which) -> {
+            String apiIdText = apiIdField.getText().toString().trim();
+            String apiHash = apiHashField.getText().toString().trim();
+            int apiId = 0;
+            try {
+                apiId = Integer.parseInt(apiIdText);
+            } catch (Exception ignored) {}
+            if (apiId <= 0 || apiHash.length() < 16) {
+                needShowAlert("מפתח לא תקין", "הזן api_id מספרי ו־api_hash מלא מ־my.telegram.org ונסה שוב.");
+                return;
+            }
+            BuildVars.saveApiCredentials(apiId, apiHash);
+            Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                context.startActivity(intent);
+            }
+            System.exit(0);
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
     private void onFieldError(View view, boolean allowErrorSelection) {
         try {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
@@ -2912,6 +2966,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 onFieldError(phoneOutlineView, false);
                 return;
             }
+            if (activityMode == MODE_LOGIN && !BuildVars.hasCustomApiCredentials()) {
+                showApiCredentialsDialog();
+                return;
+            }
             String phoneNumber = "+" + codeField.getText() + " " + phoneField.getText();
             if (!confirmedNumber) {
                 if (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y && !isCustomKeyboardVisible() && sizeNotifierFrameLayout.measureKeyboardHeight() > AndroidUtilities.dp(20)) {
@@ -3198,8 +3256,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 ConnectionsManager.getInstance(currentAccount).cleanup(false);
 
                 TLRPC.TL_auth_sendCode sendCode = new TLRPC.TL_auth_sendCode();
-                sendCode.api_hash = BuildVars.APP_HASH;
-                sendCode.api_id = BuildVars.APP_ID;
+                sendCode.api_hash = BuildVars.getAppHash();
+                sendCode.api_id = BuildVars.getAppId();
                 sendCode.phone_number = phone;
                 sendCode.settings = settings;
                 req = sendCode;
@@ -3278,9 +3336,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("CodeExpired", R.string.CodeExpired));
                         } else if (error.text.startsWith("FLOOD_WAIT")) {
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
-                        } else if (error.code != -1000) {
-                            AlertsCreator.processError(currentAccount, error, LoginActivity.this, req, phoneInputData.phoneNumber);
+                        } else {
+                            String hint = error.text.contains("API_ID") ? "\n\nנראה שהמפתח לא תקין. בדוק את ה־api_id וה־api_hash שהזנת." : "";
+                            needShowAlert("שגיאת התחברות", "השרת דחה את בקשת הקוד.\nקוד שגיאה: " + error.code + "\n" + error.text + hint);
                         }
+                    } else {
+                        needShowAlert("שגיאת התחברות", "השרת דחה את בקשת הקוד.\nקוד שגיאה: " + error.code);
                     }
                 }
                 if (!isRequestingFirebaseSms) {
@@ -4287,7 +4348,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                                         body.append("Wi-Fi: ").append(AndroidUtilities.isWifiEnabled(context)).append("\n");
                                         body.append("Airplane Mode: ").append(AndroidUtilities.isInAirplaneMode(context)).append("\n");
                                         body.append("\n");
-                                        body.append("App: ").append(BuildVars.APP_ID).append("\n");
+                                        body.append("App: ").append(BuildVars.getAppId()).append("\n");
                                         final String versionType;
                                         switch (pInfo.versionCode % 10) {
                                             case 1:
@@ -10320,7 +10381,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             body.append("Wi-Fi: ").append(AndroidUtilities.isWifiEnabled(getContext())).append("\n");
                             body.append("Airplane Mode: ").append(AndroidUtilities.isInAirplaneMode(getContext())).append("\n");
                             body.append("\n");
-                            body.append("App: ").append(BuildVars.APP_ID).append("\n");
+                            body.append("App: ").append(BuildVars.getAppId()).append("\n");
                             final String versionType;
                             switch (pInfo.versionCode % 10) {
                                 case 1:
