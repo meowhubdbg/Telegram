@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import org.json.JSONArray;
+import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
 
