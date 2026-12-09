@@ -118,6 +118,30 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "עיכוב אקראי לאישורי קריאה",
                 "אישור הקריאה יישלח אחרי עיכוב אקראי קצר",
                 MeowSettings.KEY_RANDOM_READ_DELAY);
+        addToggle(context, "סימון ״נקרא״ ידני",
+                "אישור קריאה לא יישלח עד שתלחץ ״סמן כנקרא״ בתפריט הצ׳אט (צ׳אט רפאים עדיין חוסם לגמרי)",
+                MeowSettings.KEY_MANUAL_READ);
+        addToggle(context, "צפייה בסטורי בלי להירשם כצופה",
+                "האפליקציה לא תדווח לשרת שצפית בסטורי (השרת עדיין עלול לרשום צפייה מהורדת המדיה)",
+                MeowSettings.KEY_STORY_GHOST);
+        addToggle(context, "תגובה לסטורי בלי סימון צפייה",
+                "גם בתגובה לסטורי לא יישלח סימון צפייה (בפועל גם צפייה רגילה לא תסומן)",
+                MeowSettings.KEY_STORY_REPLY_GHOST);
+        addToggle(context, "הסרת מיקום ופרטי מכשיר מתמונות",
+                "מתמונות שנשלחות כקובץ יוסרו נתוני מיקום, מכשיר וזמן לפני השליחה",
+                MeowSettings.KEY_STRIP_EXIF);
+        addToggle(context, "שם קובץ אקראי לפני שליחה",
+                "קבצים ומדיה יוצאים יקבלו שם אקראי, בלי לשנות סיומת",
+                MeowSettings.KEY_RANDOM_FILE_NAME);
+        addToggle(context, "מיקום משוער במקום מדויק",
+                "מיקום שתשלח יוסט באקראי בתוך הרדיוס שבחרת",
+                MeowSettings.KEY_FAKE_LOCATION);
+        addAction(context, "רדיוס הסטת מיקום",
+                MeowSettings.fakeLocationRadius() + " מטר",
+                this::showFakeLocationRadiusPicker);
+        addToggle(context, "קריאת ערוץ בלי סימון צפיות",
+                "לא יישלח סימון צפייה/קריאה לערוצים (השרת עדיין עלול לספור מהורדת התוכן)",
+                MeowSettings.KEY_CHANNEL_NO_VIEWS);
         addToggle(context, "״נראה לאחרונה״ לפי לוח זמנים",
                 "בשעות שתבחר תיראה לא מחובר",
                 MeowSettings.KEY_FAKE_LAST_SEEN);
@@ -553,6 +577,24 @@ public class MeowSettingsActivity extends BaseFragment {
             Toast.makeText(context,
                     code.isEmpty() ? "קוד החירום נמחק" : "קוד החירום נשמר",
                     Toast.LENGTH_SHORT).show();
+            buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    private void showFakeLocationRadiusPicker() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        final int[] values = {100, 500, 1000, 5000};
+        CharSequence[] items = new CharSequence[values.length];
+        for (int i = 0; i < values.length; i++) {
+            items[i] = (values[i] == MeowSettings.fakeLocationRadius() ? "✓ " : "") + values[i] + " מטר";
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("רדיוס הסטת מיקום");
+        builder.setItems(items, (dialog, which) -> {
+            MeowSettings.setFakeLocationRadius(values[which]);
             buildContent(contentLayout.getContext());
         });
         builder.setNegativeButton("ביטול", null);

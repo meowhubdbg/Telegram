@@ -31,6 +31,14 @@ public class MeowSettings {
     public static final String KEY_RESTRICTED_SAVE = "restricted_save";
     public static final String KEY_FAST_DOWNLOAD = "fast_download";
     public static final String KEY_IGNORE_SELF_DESTRUCT = "ignore_self_destruct";
+    public static final String KEY_MANUAL_READ = "manual_read";
+    public static final String KEY_STORY_GHOST = "story_ghost";
+    public static final String KEY_STORY_REPLY_GHOST = "story_reply_ghost";
+    public static final String KEY_STRIP_EXIF = "strip_exif";
+    public static final String KEY_RANDOM_FILE_NAME = "random_file_name";
+    public static final String KEY_FAKE_LOCATION = "fake_location";
+    public static final String KEY_CHANNEL_NO_VIEWS = "channel_no_views";
+    private static final String KEY_FAKE_LOCATION_RADIUS = "fake_location_radius";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
     private static final String KEY_LAST_SAVE_AS_URI = "last_save_as_uri";
 
@@ -134,6 +142,24 @@ public class MeowSettings {
 
     public static boolean fastDownload() {
         return getBool(KEY_FAST_DOWNLOAD);
+    }
+
+    public static boolean manualRead() { return getBool(KEY_MANUAL_READ); }
+    public static boolean storyGhost() { return getBool(KEY_STORY_GHOST); }
+    public static boolean storyReplyGhost() { return getBool(KEY_STORY_REPLY_GHOST); }
+    public static boolean stripExif() { return getBool(KEY_STRIP_EXIF); }
+    public static boolean randomFileName() { return getBool(KEY_RANDOM_FILE_NAME); }
+    public static boolean fakeLocation() { return getBool(KEY_FAKE_LOCATION); }
+    public static boolean channelNoViews() { return getBool(KEY_CHANNEL_NO_VIEWS); }
+
+    public static int fakeLocationRadius() {
+        SharedPreferences p = prefs();
+        int v = p == null ? 500 : p.getInt(KEY_FAKE_LOCATION_RADIUS, 500);
+        return v == 100 || v == 500 || v == 1000 || v == 5000 ? v : 500;
+    }
+    public static void setFakeLocationRadius(int v) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt(KEY_FAKE_LOCATION_RADIUS, v).apply();
     }
 
     /** SAF tree URI of the user-chosen save folder, or "" for the default gallery folder. */

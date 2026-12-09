@@ -1090,6 +1090,7 @@ public class MessagesController extends BaseController implements NotificationCe
         public int maxId;
         public int maxDate;
         public long sendRequestTime;
+        public boolean meowExplicit;
     }
 
     public static class PrintingUser {
@@ -8736,7 +8737,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     TLRPC.TL_messages_getMessagesViews req = new TLRPC.TL_messages_getMessagesViews();
                     req.peer = getInputPeer(key);
                     req.id = channelViewsToSend.valueAt(a);
-                    req.increment = a == 0;
+                    req.increment = a == 0 && !MeowSettings.channelNoViews();
                     getConnectionsManager().sendRequest(req, (response, error) -> {
                         if (response != null) {
                             TLRPC.TL_messages_messageViews res = (TLRPC.TL_messages_messageViews) response;
@@ -12753,8 +12754,8 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         ArrayList<Long> randomIds = new ArrayList<>();
         randomIds.add(randomId);
-        // MeowGram ghost (#1): do not send the secret-chat read receipt.
-        if (!MeowSettings.isGhostDialog(dialogId)) {
+        // MeowGram ghost (#1) / manual read: do not send the secret-chat read receipt.
+        if (!MeowSettings.isGhostDialog(dialogId) && !MeowSettings.manualRead()) {
             getSecretChatHelper().sendMessagesReadMessage(chat, randomIds, null);
         }
         if (ttl > 0) {
@@ -12769,6 +12770,20 @@ public class MessagesController extends BaseController implements NotificationCe
         // This also covers markDialogAsReadNow flushing a queued task.
         if (MeowSettings.isGhostDialog(task.dialogId)) {
             return;
+        }
+        // MeowGram manual read (#2): nothing goes to the server until the
+        // user explicitly taps "mark as read" (meowExplicit).
+        if (MeowSettings.manualRead() && !task.meowExplicit) {
+            return;
+        }
+        // MeowGram channel no-views (#65): do not send channels.readHistory
+        // for broadcast channels; local read state was already applied.
+        if (MeowSettings.channelNoViews() && !task.meowExplicit && task.replyId == 0
+                && task.dialogId < 0 && !DialogObject.isEncryptedDialog(task.dialogId)) {
+            TLRPC.Chat meowChat = getChat(-task.dialogId);
+            if (meowChat != null && meowChat.broadcast) {
+                return;
+            }
         }
         if (task.replyId != 0 && task.monoForumPeerId == 0) {
             TLRPC.TL_messages_readDiscussion req = new TLRPC.TL_messages_readDiscussion();
@@ -12826,7 +12841,7 @@ public class MessagesController extends BaseController implements NotificationCe
         long time = SystemClock.elapsedRealtime();
         for (int a = 0, size = readTasks.size(); a < size; a++) {
             ReadTask task = readTasks.get(a);
-            if (task.sendRequestTime > time) {
+            if (task.sendRequestTime > time || (MeowSettings.manualRead() && !task.meowExplicit)) {
                 continue;
             }
             completeReadTask(task);
@@ -12837,7 +12852,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         for (int a = 0, size = repliesReadTasks.size(); a < size; a++) {
             ReadTask task = repliesReadTasks.get(a);
-            if (task.sendRequestTime > time) {
+            if (task.sendRequestTime > time || (MeowSettings.manualRead() && !task.meowExplicit)) {
                 continue;
             }
             completeReadTask(task);
@@ -12851,6 +12866,9 @@ public class MessagesController extends BaseController implements NotificationCe
     public void markDialogAsReadNow(long dialogId, long replyId) {
         // MeowGram (#2): with random read delay on, leave the task queued
         // until its sendRequestTime instead of flushing it immediately.
+        if (MeowSettings.manualRead()) {
+            return;
+        }
         if (MeowSettings.randomReadDelay() && !MeowSettings.isGhostDialog(dialogId)) {
             return;
         }
@@ -12876,13 +12894,41 @@ public class MessagesController extends BaseController implements NotificationCe
         });
     }
 
+    /** MeowGram manual read (#2): explicit user tap, send the queued read receipt now. */
+    public void meowMarkReadNow(long dialogId, long replyId) {
+        Utilities.stageQueue.postRunnable(() -> {
+            ReadTask task;
+            if (replyId != 0) {
+                task = threadsReadTasksMap.remove(dialogId + "_" + replyId);
+                if (task != null) repliesReadTasks.remove(task);
+            } else {
+                task = readTasksMap.remove(dialogId);
+                if (task != null) readTasks.remove(task);
+            }
+            if (task == null) {
+                task = new ReadTask();
+                task.dialogId = dialogId;
+                task.replyId = replyId;
+                Integer value = dialogs_read_inbox_max.get(dialogId);
+                TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+                task.maxId = value != null && value != 0 ? value
+                        : (dialog != null ? dialog.top_message : 0);
+                if (task.maxId == 0 && !DialogObject.isEncryptedDialog(dialogId)) {
+                    return;
+                }
+            }
+            task.meowExplicit = true;
+            completeReadTask(task);
+        });
+    }
+
     public void markMentionsAsRead(long dialogId, long topicId) {
         if (DialogObject.isEncryptedDialog(dialogId) || dialogId == getUserConfig().getClientUserId()) {
             return;
         }
         getMessagesStorage().resetMentionsCount(dialogId, topicId, 0);
-        // MeowGram ghost (#1): local mention reset only, nothing to server.
-        if (MeowSettings.isGhostDialog(dialogId)) {
+        // MeowGram ghost (#1) / manual read: local mention reset only.
+        if (MeowSettings.isGhostDialog(dialogId) || MeowSettings.manualRead()) {
             return;
         }
         TLRPC.TL_messages_readMentions req = new TLRPC.TL_messages_readMentions();

@@ -3818,8 +3818,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     private void sendLocation(Location location) {
         TLRPC.TL_messageMediaGeo mediaGeo = new TLRPC.TL_messageMediaGeo();
         mediaGeo.geo = new TLRPC.TL_geoPoint();
-        mediaGeo.geo.lat = AndroidUtilities.fixLocationCoord(location.getLatitude());
-        mediaGeo.geo._long = AndroidUtilities.fixLocationCoord(location.getLongitude());
+        double[] meowCoords = MeowPrivacy.maybeOffset(location.getLatitude(), location.getLongitude());
+        mediaGeo.geo.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+        mediaGeo.geo._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
         for (HashMap.Entry<String, MessageObject> entry : waitingForLocation.entrySet()) {
             MessageObject messageObject = entry.getValue();
             sendMessage(SendMessagesHelper.SendMessageParams.of(mediaGeo, messageObject.getDialogId(), messageObject, null, null, null, true, 0, 0));
@@ -9477,9 +9478,21 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 extension = null;
             }
         }
-        final File f = new File(path);
+        File f = new File(path);
         if (!f.exists() || f.length() == 0) {
             return ERROR_TYPE_UNSUPPORTED;
+        }
+        // MeowGram strip EXIF (#13): send a copy without location/device tags.
+        if (MeowSettings.stripExif()) {
+            int dot = path.lastIndexOf('.');
+            String fileExt = dot >= 0 ? path.substring(dot + 1) : "";
+            if (MeowPrivacy.isImageExt(fileExt)) {
+                String stripped = MeowPrivacy.stripExifCopy(path);
+                if (stripped != null) {
+                    path = stripped;
+                    f = new File(path);
+                }
+            }
         }
 
         if (!FileLoader.checkUploadFileSize(accountInstance.getCurrentAccount(), f.length())) {
@@ -9488,7 +9501,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
         boolean isEncrypted = DialogObject.isEncryptedDialog(dialogId);
 
-        String name = f.getName();
+        String name = MeowSettings.randomFileName() ? MeowPrivacy.randomName(f.getName()) : f.getName();
         String ext = "";
         if (extension != null) {
             ext = extension;

@@ -383,9 +383,13 @@ public class LocationController extends BaseController implements NotificationCe
                 req.media = new TLRPC.TL_inputMediaGeoLive();
                 req.media.stopped = false;
                 req.media.geo_point = new TLRPC.TL_inputGeoPoint();
-                req.media.geo_point.lat = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLatitude());
-                req.media.geo_point._long = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLongitude());
+                double[] meowCoords = MeowPrivacy.maybeOffset(lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude());
+                req.media.geo_point.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+                req.media.geo_point._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
                 req.media.geo_point.accuracy_radius = (int) lastKnownLocation.getAccuracy();
+                if (MeowSettings.fakeLocation()) {
+                    req.media.geo_point.accuracy_radius = Math.max(req.media.geo_point.accuracy_radius, MeowSettings.fakeLocationRadius());
+                }
                 if (req.media.geo_point.accuracy_radius != 0) {
                     req.media.geo_point.flags |= 1;
                 }

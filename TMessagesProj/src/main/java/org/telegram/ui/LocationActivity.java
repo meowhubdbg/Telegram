@@ -998,8 +998,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                 if (delegate != null && userLocation != null) {
                     TLRPC.TL_messageMediaGeo location = new TLRPC.TL_messageMediaGeo();
                     location.geo = new TLRPC.TL_geoPoint();
-                    location.geo.lat = AndroidUtilities.fixLocationCoord(userLocation.getLatitude());
-                    location.geo._long = AndroidUtilities.fixLocationCoord(userLocation.getLongitude());
+                    double[] meowCoords = org.telegram.messenger.MeowPrivacy.maybeOffset(userLocation.getLatitude(), userLocation.getLongitude());
+                    location.geo.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+                    location.geo._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
                     if (parentFragment != null && parentFragment.isInScheduleMode()) {
                         AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), parentFragment.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> {
                             delegate.didSelectLocation(location, locationType, notify, scheduleDate, 0);
@@ -1894,8 +1895,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     private void shareLiveLocation(TLRPC.User user, int period, int radius) {
         TLRPC.TL_messageMediaGeoLive location = new TLRPC.TL_messageMediaGeoLive();
         location.geo = new TLRPC.TL_geoPoint();
-        location.geo.lat = AndroidUtilities.fixLocationCoord(myLocation.getLatitude());
-        location.geo._long = AndroidUtilities.fixLocationCoord(myLocation.getLongitude());
+        double[] meowCoords = org.telegram.messenger.MeowPrivacy.maybeOffset(myLocation.getLatitude(), myLocation.getLongitude());
+        location.geo.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+        location.geo._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
         location.heading = LocationController.getHeading(myLocation);
         location.flags |= 1;
         location.period = period;
