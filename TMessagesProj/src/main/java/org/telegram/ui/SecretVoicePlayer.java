@@ -702,7 +702,7 @@ public class SecretVoicePlayer extends Dialog {
         if (!AndroidUtilities.isSafeToShow(getContext())) return;
         super.show();
         if (org.telegram.messenger.MeowSettings.saveViewOnce() && messageObject != null) {
-            org.telegram.messenger.MeowMediaSaver.save(getContext(), messageObject.currentAccount, messageObject);
+            org.telegram.messenger.MeowMediaSaver.saveOnce(getContext(), messageObject.currentAccount, messageObject);
         }
 
         prepareBlur(cell);

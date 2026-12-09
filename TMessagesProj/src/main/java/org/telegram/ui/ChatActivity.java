@@ -21635,6 +21635,10 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == org.telegram.messenger.MeowMediaSaver.REQUEST_SAVE_AS) {
+            org.telegram.messenger.MeowMediaSaver.onSaveAsResult(getParentActivity(), resultCode, data);
+            return;
+        }
         if (resultCode == Activity.RESULT_OK) {
             if (requestCode == 0 || requestCode == 2) {
                 createChatAttachView();
@@ -35116,7 +35120,7 @@ public class ChatActivity extends BaseFragment implements
                 break;
             }
             case OPTION_MEOW_SAVE_AS: {
-                org.telegram.messenger.MeowMediaSaver.saveAs(getParentActivity(), currentAccount, selectedObject);
+                org.telegram.messenger.MeowMediaSaver.saveAs(ChatActivity.this, currentAccount, selectedObject);
                 break;
             }
             case OPTION_MEOW_EDIT_HISTORY: {

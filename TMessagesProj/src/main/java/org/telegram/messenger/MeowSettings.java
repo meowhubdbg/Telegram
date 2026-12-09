@@ -32,6 +32,7 @@ public class MeowSettings {
     public static final String KEY_FAST_DOWNLOAD = "fast_download";
     public static final String KEY_IGNORE_SELF_DESTRUCT = "ignore_self_destruct";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
+    private static final String KEY_LAST_SAVE_AS_URI = "last_save_as_uri";
 
     private static final String PREFS_NAME = "meow_settings";
     private static final String KEY_FAKE_FROM_HOUR = "fake_from_hour";
@@ -121,7 +122,10 @@ public class MeowSettings {
     }
 
     public static void markAutoSaved(long dialogId, int messageId) {
-        setDialogBool("autosaved:" + messageId + ":", dialogId, true);
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        // commit (not apply) so killing the app right after opening cannot lose the flag
+        p.edit().putBoolean("autosaved:" + messageId + ":" + dialogId, true).commit();
     }
 
     public static boolean ignoreSelfDestruct() {
@@ -145,6 +149,20 @@ public class MeowSettings {
         if (p == null) return;
         if (uri == null || uri.isEmpty()) p.edit().remove(KEY_SAVE_FOLDER_URI).apply();
         else p.edit().putString(KEY_SAVE_FOLDER_URI, uri).apply();
+    }
+
+    /** Last document URI chosen in save-as, used as the picker's starting point. */
+    public static String lastSaveAsUri() {
+        SharedPreferences p = prefs();
+        if (p == null) return "";
+        String v = p.getString(KEY_LAST_SAVE_AS_URI, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setLastSaveAsUri(String uri) {
+        SharedPreferences p = prefs();
+        if (p == null || uri == null || uri.isEmpty()) return;
+        p.edit().putString(KEY_LAST_SAVE_AS_URI, uri).apply();
     }
 
     // ---- per-dialog flags ----

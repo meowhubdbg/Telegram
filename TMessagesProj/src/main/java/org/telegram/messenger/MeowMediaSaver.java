@@ -1,6 +1,8 @@
 package org.telegram.messenger;
 
+import android.app.Activity;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
@@ -9,10 +11,10 @@ import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.webkit.MimeTypeMap;
-import android.widget.EditText;
 import android.widget.Toast;
 
 import org.telegram.messenger.secretmedia.EncryptedFileInputStream;
+import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.tgnet.TLRPC;
 
 import java.io.File;
@@ -36,29 +38,124 @@ public class MeowMediaSaver {
     }
 
     /** Auto-save on open: only the first time per message, never duplicates. */
-    public static void saveOnce(final Context context, final int currentAccount, final MessageObject messageObject) {
+    public static synchronized void saveOnce(final Context context, final int currentAccount, final MessageObject messageObject) {
         if (messageObject == null) return;
         if (MeowSettings.wasAutoSaved(messageObject.getDialogId(), messageObject.getId())) return;
         MeowSettings.markAutoSaved(messageObject.getDialogId(), messageObject.getId());
         save(context, currentAccount, messageObject, null);
     }
 
-    /** Save-as: ask for a file name first, then save under that name. */
-    public static void saveAs(final Context context, final int currentAccount, final MessageObject messageObject) {
-        if (context == null || messageObject == null) return;
-        final EditText input = new EditText(context);
-        input.setSingleLine(true);
-        input.setText(suggestedName(messageObject));
-        input.setSelection(input.getText().length());
-        new android.app.AlertDialog.Builder(context)
-                .setTitle("שמור בשם")
-                .setView(input)
-                .setPositiveButton("שמור", (dialog, which) -> {
-                    String name = input.getText().toString().trim();
-                    save(context, currentAccount, messageObject, name.isEmpty() ? null : name);
-                })
-                .setNegativeButton("ביטול", null)
-                .show();
+    // Pending save-as request, completed in onSaveAsResult.
+    private static int pendingSaveAsAccount;
+    private static MessageObject pendingSaveAsMessage;
+
+    public static final int REQUEST_SAVE_AS = 7712;
+
+    /** Save-as: system picker choosing file name and folder together. */
+    public static void saveAs(final BaseFragment fragment, final int currentAccount, final MessageObject messageObject) {
+        if (fragment == null || messageObject == null) return;
+        pendingSaveAsAccount = currentAccount;
+        pendingSaveAsMessage = messageObject;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        String mime = messageObject.getMimeType();
+        intent.setType(TextUtils.isEmpty(mime) ? "*/*" : mime);
+        intent.putExtra(Intent.EXTRA_TITLE, suggestedName(messageObject));
+        String last = MeowSettings.lastSaveAsUri();
+        if (!TextUtils.isEmpty(last)) {
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(last));
+        }
+        try {
+            fragment.startActivityForResult(intent, REQUEST_SAVE_AS);
+        } catch (Exception e) {
+            FileLog.e(e);
+            pendingSaveAsMessage = null;
+            Context context = fragment.getParentActivity();
+            if (context != null) {
+                Toast.makeText(context, "לא ניתן לפתוח את בורר הקבצים", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    public static void onSaveAsResult(final Context context, int resultCode, Intent data) {
+        MessageObject messageObject = pendingSaveAsMessage;
+        int currentAccount = pendingSaveAsAccount;
+        pendingSaveAsMessage = null;
+        if (context == null || messageObject == null || resultCode != Activity.RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+        Uri dest = data.getData();
+        MeowSettings.setLastSaveAsUri(dest.toString());
+        saveToUri(context, currentAccount, messageObject, dest);
+    }
+
+    private static void saveToUri(final Context context, final int currentAccount,
+                                  final MessageObject messageObject, final Uri dest) {
+        File source = findSource(currentAccount, messageObject);
+        if (source == null) {
+            startDownload(currentAccount, messageObject);
+            Toast.makeText(context, "מוריד את המדיה ושומר…", Toast.LENGTH_LONG).show();
+        }
+        new Thread(() -> {
+            String result;
+            try {
+                File file = waitForSource(currentAccount, messageObject, source);
+                if (file == null) {
+                    result = "השמירה נכשלה: המדיה לא ירדה למכשיר. פתח אותה קודם ונסה שוב";
+                } else {
+                    healEncIfNeeded(currentAccount, messageObject, file);
+                    try (InputStream in = openSource(file);
+                         OutputStream out = context.getContentResolver().openOutputStream(dest)) {
+                        if (out == null) throw new IllegalStateException("openOutputStream returned null");
+                        copy(in, out);
+                    }
+                    result = "נשמר לתיקייה שבחרת";
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+                result = "השמירה נכשלה: " + e.getClass().getSimpleName();
+            }
+            final String message = result;
+            AndroidUtilities.runOnUIThread(() ->
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show());
+        }).start();
+    }
+
+    private static File waitForSource(int currentAccount, MessageObject messageObject, File source) throws Exception {
+        File file = source;
+        long deadline = System.currentTimeMillis() + 180_000;
+        while (file == null && System.currentTimeMillis() < deadline) {
+            Thread.sleep(1000);
+            file = findSource(currentAccount, messageObject);
+        }
+        return file;
+    }
+
+    /**
+     * Media downloaded as .enc before ignore-view-once was turned on sits in
+     * the cache while the chat now looks in the regular folder (spinner).
+     * Decrypt a copy to the regular path so one open heals the item.
+     */
+    private static void healEncIfNeeded(int currentAccount, MessageObject messageObject, File file) {
+        try {
+            if (file == null || !file.getName().endsWith(".enc") || !MeowSettings.ignoreViewOnce()
+                    || messageObject.messageOwner == null) {
+                return;
+            }
+            File target = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
+            if (target == null || target.getName().isEmpty() || target.exists()) return;
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            File tmp = new File(target.getAbsolutePath() + ".meowtmp");
+            try (InputStream in = openSource(file);
+                 OutputStream out = new FileOutputStream(tmp)) {
+                copy(in, out);
+            }
+            if (!tmp.renameTo(target)) tmp.delete();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 
     private static String suggestedName(MessageObject messageObject) {
@@ -86,15 +183,11 @@ public class MeowMediaSaver {
         new Thread(() -> {
             String result;
             try {
-                File file = source;
-                long deadline = System.currentTimeMillis() + 180_000;
-                while (file == null && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(1000);
-                    file = findSource(currentAccount, messageObject);
-                }
+                File file = waitForSource(currentAccount, messageObject, source);
                 if (file == null) {
                     result = "השמירה נכשלה: המדיה לא ירדה למכשיר. פתח אותה קודם ונסה שוב";
                 } else {
+                    healEncIfNeeded(currentAccount, messageObject, file);
                     result = copyToGallery(context, messageObject, file, customName);
                 }
             } catch (Exception e) {
@@ -137,6 +230,11 @@ public class MeowMediaSaver {
                 if (attach != null) {
                     candidates.add(attach);
                     candidates.add(new File(attach.getAbsolutePath() + ".enc"));
+                }
+                File attachMedia = FileLoader.getInstance(currentAccount).getPathToAttach(photo, null, false, true);
+                if (attachMedia != null) {
+                    candidates.add(attachMedia);
+                    candidates.add(new File(attachMedia.getAbsolutePath() + ".enc"));
                 }
             }
         }
