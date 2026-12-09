@@ -180,6 +180,19 @@ public class MeowSettingsActivity extends BaseFragment {
                 "מדיה מצ׳אטים תורד מראש למטמון, כדי שלא תיעלם אם תימחק",
                 MeowSettings.KEY_AUTO_CACHE_MEDIA);
 
+        addToggle(context, "קישור הזמנה חד־פעמי לקבוצה",
+                "בפרופיל קבוצה או ערוץ שאתה מנהל יופיע כפתור ליצירת קישור לשימוש אחד",
+                MeowSettings.KEY_ONE_TIME_INVITE);
+        addToggle(context, "איך אחרים רואים אותי",
+                "מציג מי רואה מספר, תמונה, נראה לאחרונה ושם משתמש לפי הגדרות הפרטיות שלך",
+                MeowSettings.KEY_HOW_OTHERS_SEE_ME);
+        if (MeowSettings.howOthersSeeMe()) {
+            addAction(context, "הצג איך אחרים רואים אותי", "לפי הגדרות הפרטיות הנוכחיות", this::showHowOthersSeeMe);
+        }
+        addToggle(context, "מצב מפתח",
+                "מציג מזהה של אנשים, קבוצות וערוצים בפרופיל שלהם, לחיצה מעתיקה",
+                MeowSettings.KEY_DEV_MODE);
+
         addHeader(context, "צ׳אטים");
         addToggle(context, "כינויים מקומיים",
                 "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
@@ -599,6 +612,71 @@ public class MeowSettingsActivity extends BaseFragment {
         });
         builder.setNegativeButton("ביטול", null);
         showDialog(builder.create());
+    }
+
+    private String describePrivacyRules(java.util.ArrayList<TLRPC.PrivacyRule> rules) {
+        if (rules == null || rules.isEmpty()) return "כולם";
+        StringBuilder sb = new StringBuilder();
+        for (TLRPC.PrivacyRule rule : rules) {
+            String part = null;
+            if (rule instanceof TLRPC.TL_privacyValueAllowAll) part = "כולם";
+            else if (rule instanceof TLRPC.TL_privacyValueAllowContacts) part = "אנשי קשר";
+            else if (rule instanceof TLRPC.TL_privacyValueAllowCloseFriends) part = "חברים קרובים";
+            else if (rule instanceof TLRPC.TL_privacyValueAllowPremium) part = "משתמשי פרימיום";
+            else if (rule instanceof TLRPC.TL_privacyValueAllowBots) part = "בוטים";
+            else if (rule instanceof TLRPC.TL_privacyValueAllowUsers) part = "משתמשים נבחרים";
+            else if (rule instanceof TLRPC.TL_privacyValueAllowChatParticipants) part = "חברי קבוצות נבחרות";
+            else if (rule instanceof TLRPC.TL_privacyValueDisallowAll) part = "אף אחד";
+            else if (rule instanceof TLRPC.TL_privacyValueDisallowContacts) part = "חוץ מאנשי קשר";
+            else if (rule instanceof TLRPC.TL_privacyValueDisallowUsers) part = "חוץ ממשתמשים נבחרים";
+            else if (rule instanceof TLRPC.TL_privacyValueDisallowChatParticipants) part = "חוץ מחברי קבוצות נבחרות";
+            else if (rule instanceof TLRPC.TL_privacyValueDisallowBots) part = "חוץ מבוטים";
+            if (part != null) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(part);
+            }
+        }
+        return sb.length() == 0 ? "כולם" : sb.toString();
+    }
+
+    private void showHowOthersSeeMe() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        final String[] labels = {"מספר טלפון", "תמונת פרופיל", "נראה לאחרונה"};
+        final TLRPC.InputPrivacyKey[] keys = {
+                new TLRPC.TL_inputPrivacyKeyPhoneNumber(),
+                new TLRPC.TL_inputPrivacyKeyProfilePhoto(),
+                new TLRPC.TL_inputPrivacyKeyStatusTimestamp()
+        };
+        final String[] results = new String[3];
+        final int[] done = {0};
+        for (int i = 0; i < keys.length; i++) {
+            final int idx = i;
+            org.telegram.tgnet.tl.TL_account.getPrivacy req = new org.telegram.tgnet.tl.TL_account.getPrivacy();
+            req.key = keys[i];
+            getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                if (error == null && response instanceof org.telegram.tgnet.tl.TL_account.privacyRules) {
+                    results[idx] = describePrivacyRules(((org.telegram.tgnet.tl.TL_account.privacyRules) response).rules);
+                } else {
+                    results[idx] = "לא ידוע";
+                }
+                if (++done[0] == keys.length) {
+                    TLRPC.User me = getMessagesController().getUser(getUserConfig().getClientUserId());
+                    String username = me != null && me.username != null && !me.username.isEmpty()
+                            ? "@" + me.username + " (גלוי לכולם)" : "אין שם משתמש";
+                    StringBuilder msg = new StringBuilder();
+                    for (int a = 0; a < labels.length; a++) {
+                        msg.append(labels[a]).append(": ").append(results[a]).append("\n");
+                    }
+                    msg.append("שם משתמש: ").append(username);
+                    AlertDialog.Builder builder = new AlertDialog.Builder(context);
+                    builder.setTitle("איך אחרים רואים אותי");
+                    builder.setMessage(msg.toString());
+                    builder.setPositiveButton("הבנתי", null);
+                    showDialog(builder.create());
+                }
+            }));
+        }
     }
 
     // ---- voice effect ----

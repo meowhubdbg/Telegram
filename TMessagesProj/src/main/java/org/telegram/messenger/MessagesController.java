@@ -12902,7 +12902,8 @@ public class MessagesController extends BaseController implements NotificationCe
                 task = threadsReadTasksMap.remove(dialogId + "_" + replyId);
                 if (task != null) repliesReadTasks.remove(task);
             } else {
-                task = readTasksMap.remove(dialogId);
+                task = readTasksMap.get(dialogId);
+                readTasksMap.remove(dialogId);
                 if (task != null) readTasks.remove(task);
             }
             if (task == null) {

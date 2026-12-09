@@ -678,6 +678,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int userInfoRow;
     private int channelInfoRow;
     private int usernameRow;
+    private int meowIdRow;
+    private int meowInviteRow;
     private int notificationsDividerRow;
     private int notificationsRow;
     private int bizHoursRow;
@@ -4919,6 +4921,39 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 onMemberClick(participant, false, view);
             } else if (position == addMemberRow) {
                 openAddMember();
+            } else if (position == meowIdRow) {
+                String meowIdText;
+                if (userId != 0) {
+                    meowIdText = String.valueOf(userId);
+                } else if (currentChat != null && (currentChat.megagroup || currentChat.broadcast)) {
+                    meowIdText = "-100" + chatId;
+                } else {
+                    meowIdText = "-" + chatId;
+                }
+                if (AndroidUtilities.addToClipboard(meowIdText)) {
+                    BulletinFactory.of(ProfileActivity.this).createCopyBulletin("המזהה הועתק").show();
+                }
+            } else if (position == meowInviteRow) {
+                TLRPC.TL_messages_exportChatInvite meowReq = new TLRPC.TL_messages_exportChatInvite();
+                meowReq.peer = getMessagesController().getInputPeer(-chatId);
+                meowReq.legacy_revoke_permanent = false;
+                meowReq.flags |= 2;
+                meowReq.usage_limit = 1;
+                meowReq.title = "MeowGram חד־פעמי";
+                meowReq.flags |= 16;
+                getConnectionsManager().sendRequest(meowReq, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                    if (error == null && response instanceof TLRPC.TL_chatInviteExported) {
+                        String link = ((TLRPC.TL_chatInviteExported) response).link;
+                        AndroidUtilities.addToClipboard(link);
+                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                        builder.setTitle("קישור הזמנה חד־פעמי");
+                        builder.setMessage(link + "\n\nהקישור הועתק. תקף לשימוש אחד בלבד.");
+                        builder.setPositiveButton("הבנתי", null);
+                        showDialog(builder.create());
+                    } else {
+                        BulletinFactory.of(ProfileActivity.this).createErrorBulletin("לא הצלחתי ליצור קישור").show();
+                    }
+                }));
             } else if (position == usernameRow) {
                 processOnClickOrPress(position, view, x, y);
             } else if (position == linkedCommunityRow) {
@@ -11566,6 +11601,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         locationRow = -1;
         channelInfoRow = -1;
         usernameRow = -1;
+        meowIdRow = -1;
+        meowInviteRow = -1;
         settingsTimerRow = -1;
         settingsKeyRow = -1;
         notificationsDividerRow = -1;
@@ -11782,6 +11819,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (isBot && user != null && user.bot_has_main_app) {
                     botAppRow = rowCount++;
                 }
+                if (org.telegram.messenger.MeowSettings.devMode()) {
+                    meowIdRow = rowCount++;
+                }
                 infoEndRow = rowCount - 1;
                 infoSectionRow = rowCount++;
 
@@ -11938,6 +11978,13 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     notificationsDividerRow = rowCount++;
                 }
                 notificationsRow = rowCount++;
+            }
+            if (org.telegram.messenger.MeowSettings.devMode()) {
+                meowIdRow = rowCount++;
+            }
+            if (org.telegram.messenger.MeowSettings.oneTimeInvite() && currentChat != null
+                    && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_INVITE)) {
+                meowInviteRow = rowCount++;
             }
             if (rowCount > 0) {
                 infoSectionRow = rowCount++;
@@ -14348,6 +14395,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
                             containsGift = !myProfile && today && !getMessagesController().premiumPurchaseBlocked();
                         }
+                    } else if (position == meowIdRow) {
+                        String meowIdText;
+                        if (userId != 0) {
+                            meowIdText = String.valueOf(userId);
+                        } else if (currentChat != null && (currentChat.megagroup || currentChat.broadcast)) {
+                            meowIdText = "-100" + chatId;
+                        } else {
+                            meowIdText = "-" + chatId;
+                        }
+                        detailCell.setTextAndValue(meowIdText, "מזהה (מצב מפתח) — לחץ להעתקה", false);
+                    } else if (position == meowInviteRow) {
+                        detailCell.setTextAndValue("צור קישור הזמנה חד־פעמי", "תקף לשימוש אחד בלבד", false);
                     } else if (position == phoneRow) {
                         String text;
                         TLRPC.User user = getMessagesController().getUser(userId);
@@ -15212,7 +15271,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (position == infoHeaderRow || position == membersHeaderRow || position == settingsSectionRow2 ||
                     position == numberSectionRow || position == helpHeaderRow || position == debugHeaderRow || position == botPermissionsHeader) {
                 return VIEW_TYPE_HEADER;
-            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow) {
+            } else if (position == phoneRow || position == locationRow || position == numberRow || position == birthdayRow || position == meowIdRow || position == meowInviteRow) {
                 return VIEW_TYPE_TEXT_DETAIL;
             } else if (position == usernameRow || position == setUsernameRow) {
                 return VIEW_TYPE_TEXT_DETAIL_MULTILINE;
