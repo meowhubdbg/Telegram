@@ -35,6 +35,14 @@ public class MeowMediaSaver {
         save(context, currentAccount, messageObject, null);
     }
 
+    /** Auto-save on open: only the first time per message, never duplicates. */
+    public static void saveOnce(final Context context, final int currentAccount, final MessageObject messageObject) {
+        if (messageObject == null) return;
+        if (MeowSettings.wasAutoSaved(messageObject.getDialogId(), messageObject.getId())) return;
+        MeowSettings.markAutoSaved(messageObject.getDialogId(), messageObject.getId());
+        save(context, currentAccount, messageObject, null);
+    }
+
     /** Save-as: ask for a file name first, then save under that name. */
     public static void saveAs(final Context context, final int currentAccount, final MessageObject messageObject) {
         if (context == null || messageObject == null) return;

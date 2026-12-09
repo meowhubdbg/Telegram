@@ -1484,7 +1484,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
         currentDialogId = MessageObject.getPeerId(messageObject.messageOwner.peer_id);
         currentMessageObject = messageObject;
         if (org.telegram.messenger.MeowSettings.saveViewOnce() && parentActivity != null) {
-            org.telegram.messenger.MeowMediaSaver.save(parentActivity, currentAccount, messageObject);
+            org.telegram.messenger.MeowMediaSaver.saveOnce(parentActivity, currentAccount, messageObject);
         }
         TLRPC.Document document = messageObject.getDocument();
         if (currentThumb != null) {

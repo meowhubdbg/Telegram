@@ -17563,7 +17563,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         // MeowGram: with ignore-view-once the media opens here instead of the
         // secret viewer, so keep the separate save-to-gallery toggle working.
         if (org.telegram.messenger.MeowSettings.saveViewOnce() && messageObject != null && messageObject.isSecretMediaRaw()) {
-            org.telegram.messenger.MeowMediaSaver.save(parentActivity, currentAccount, messageObject);
+            org.telegram.messenger.MeowMediaSaver.saveOnce(parentActivity, currentAccount, messageObject);
         }
 
         final PlaceProviderObject object = provider.getPlaceForPhoto(messageObject, fileLocation, index, true, false);

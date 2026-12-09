@@ -3730,7 +3730,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
         }
         if (!messageObject.isOut() && (messageObject.isContentUnread())) {
             if (MeowSettings.saveViewOnce() && (messageObject.isVoiceOnceRaw() || messageObject.isRoundOnceRaw())) {
-                MeowMediaSaver.save(ApplicationLoader.applicationContext, messageObject.currentAccount, messageObject);
+                MeowMediaSaver.saveOnce(ApplicationLoader.applicationContext, messageObject.currentAccount, messageObject);
             }
             MessagesController.getInstance(messageObject.currentAccount).markMessageContentAsRead(messageObject);
         }

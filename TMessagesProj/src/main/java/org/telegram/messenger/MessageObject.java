@@ -10328,6 +10328,12 @@ public class MessageObject {
     }
 
     public static boolean shouldEncryptPhotoOrVideo(int currentAccount, TLRPC.Message message) {
+        // MeowGram ignore-view-once: treat ttl media as normal media and store
+        // it plain; an encrypted .enc copy is invisible to the normal viewer,
+        // which then spins as if the file never downloaded.
+        if (MeowSettings.ignoreViewOnce() && message != null && !(getMedia(message) instanceof TLRPC.TL_messageMediaPaidMedia)) {
+            return false;
+        }
         if (message != null && message.media != null && (isVoiceDocument(getDocument(message)) || isRoundVideoMessage(message)) && message.media.ttl_seconds == 0x7FFFFFFF) {
             return true;
         }

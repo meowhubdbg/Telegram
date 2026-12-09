@@ -115,6 +115,15 @@ public class MeowSettings {
         return getBool(KEY_RESTRICTED_SAVE);
     }
 
+    /** True if this message was already auto-saved to the gallery once. */
+    public static boolean wasAutoSaved(long dialogId, int messageId) {
+        return getDialogBool("autosaved:" + messageId + ":", dialogId);
+    }
+
+    public static void markAutoSaved(long dialogId, int messageId) {
+        setDialogBool("autosaved:" + messageId + ":", dialogId, true);
+    }
+
     public static boolean ignoreSelfDestruct() {
         return getBool(KEY_IGNORE_SELF_DESTRUCT);
     }
