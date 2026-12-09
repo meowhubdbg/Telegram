@@ -47933,10 +47933,13 @@ public class ChatActivity extends BaseFragment implements
             boolean meowRestricted = isPeerNoForwards() || selectedObject.messageOwner.noforwards;
             boolean meowHasMedia = selectedObject.getDocument() != null || selectedObject.isPhoto();
             if (meowHasMedia && ((MeowSettings.saveViewOnce() && meowSecretMedia) || (MeowSettings.restrictedSave() && meowRestricted))) {
-                items.add("שמור לגלריה (MeowGram)");
+                items.add("שמור לגלריה");
                 options.add(OPTION_MEOW_SAVE_PRIVATE);
                 icons.add(R.drawable.msg_download);
-                items.add("שמור בשם… (MeowGram)");
+            }
+            // Save-as for any file/media (e.g. an APK) into the chosen folder.
+            if (meowHasMedia && !meowRestricted || meowHasMedia && MeowSettings.restrictedSave()) {
+                items.add("שמור בשם…");
                 options.add(OPTION_MEOW_SAVE_AS);
                 icons.add(R.drawable.msg_download);
             }
@@ -47944,7 +47947,7 @@ public class ChatActivity extends BaseFragment implements
                     && (selectedObject.type == MessageObject.TYPE_TEXT || selectedObject.type == MessageObject.TYPE_ARTICLE
                         || getMessageCaption(selectedObject, selectedObjectGroup) != null
                         || !TextUtils.isEmpty(selectedObject.messageOwner.message))) {
-                items.add("העתק טקסט (MeowGram)");
+                items.add("העתק טקסט");
                 options.add(OPTION_MEOW_COPY_TEXT);
                 icons.add(R.drawable.msg_copy);
             }
