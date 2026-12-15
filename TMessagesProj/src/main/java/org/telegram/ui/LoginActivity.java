@@ -1200,57 +1200,177 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     }
 
     // MeowGram: a fork cannot log in with the official app's published
-    // api_id/api_hash pair. The user enters their own pair (created at
-    // my.telegram.org -> API development tools); it is stored only on this
-    // device. The app restarts so the native connection layer, which reads
-    // the api_id once at startup, picks the new value up.
+    // api_id/api_hash pair. Hebrew step-by-step wizard for non-technical
+    // users: explains why, opens my.telegram.org, walks through creating
+    // their own pair, then validates and stores it only on this device.
+    // The app restarts so the native connection layer, which reads the
+    // api_id once at startup, picks the new value up.
     private void showApiCredentialsDialog() {
         if (getParentActivity() == null) {
             return;
         }
         Context context = getParentActivity();
-        LinearLayout layout = new LinearLayout(context);
-        layout.setOrientation(LinearLayout.VERTICAL);
         int padding = AndroidUtilities.dp(20);
-        layout.setPadding(padding, AndroidUtilities.dp(8), padding, 0);
+
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(padding, AndroidUtilities.dp(8), padding, AndroidUtilities.dp(8));
+        scroll.addView(root);
+
+        TextView body = new TextView(context);
+        body.setTextSize(15);
+        root.addView(body);
 
         EditText apiIdField = new EditText(context);
-        apiIdField.setHint("api_id (מספר)");
+        apiIdField.setHint("api_id (רק מספרים)");
         apiIdField.setInputType(InputType.TYPE_CLASS_NUMBER);
         apiIdField.setSingleLine(true);
-        layout.addView(apiIdField);
+        root.addView(apiIdField);
 
         EditText apiHashField = new EditText(context);
-        apiHashField.setHint("api_hash");
+        apiHashField.setHint("api_hash (32 תווים)");
         apiHashField.setInputType(InputType.TYPE_CLASS_TEXT);
         apiHashField.setSingleLine(true);
-        layout.addView(apiHashField);
+        root.addView(apiHashField);
+
+        TextView error = new TextView(context);
+        error.setTextColor(0xFFD32F2F);
+        error.setTextSize(14);
+        root.addView(error);
+
+        android.widget.Button primary = new android.widget.Button(context);
+        root.addView(primary);
+        android.widget.Button secondary = new android.widget.Button(context);
+        root.addView(secondary);
+        android.widget.Button tertiary = new android.widget.Button(context);
+        root.addView(tertiary);
 
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle("נדרש מפתח API משלך");
-        builder.setMessage("טלגרם לא מאפשרת לפורק להתחבר עם המפתח של האפליקציה הרשמית.\n\nהיכנס מהדפדפן ל־my.telegram.org, התחבר עם המספר שלך, פתח API development tools והעתק לכאן את ה־api_id וה־api_hash שלך. אם כבר יש לך מפתח, השתמש בקיים.\n\nהמפתח נשמר רק בטלפון שלך. אחרי השמירה האפליקציה תופעל מחדש, ואז הזן שוב את המספר.");
-        builder.setView(layout);
-        builder.setPositiveButton("שמור והפעל מחדש", (dialog, which) -> {
-            String apiIdText = apiIdField.getText().toString().trim();
-            String apiHash = apiHashField.getText().toString().trim();
-            int apiId = 0;
-            try {
-                apiId = Integer.parseInt(apiIdText);
-            } catch (Exception ignored) {}
-            if (apiId <= 0 || apiHash.length() < 16) {
-                needShowAlert("מפתח לא תקין", "הזן api_id מספרי ו־api_hash מלא מ־my.telegram.org ונסה שוב.");
-                return;
+        builder.setTitle("הגדרת MeowGram");
+        builder.setView(scroll);
+        builder.setCancelable(false);
+        AlertDialog dialog = builder.create();
+
+        final int[] step = {0};
+        Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            error.setText("");
+            apiIdField.setVisibility(step[0] == 2 ? View.VISIBLE : View.GONE);
+            apiHashField.setVisibility(step[0] == 2 ? View.VISIBLE : View.GONE);
+            if (step[0] == 0) {
+                body.setText("ברוך הבא ל־MeowGram!\n\nלפני שמתחברים, טלגרם דורשת מפתח אישי קטן משלך. זה חינמי, לוקח כ־2 דקות, ונעשה פעם אחת בלבד.\n\nהמפתח נשמר רק בטלפון שלך ולא נשלח לאף אחד.");
+                primary.setText("התחל הדרכה צעד־צעד");
+                primary.setOnClickListener(v -> { step[0] = 1; render[0].run(); });
+                secondary.setText("יש לי כבר מפתח");
+                secondary.setVisibility(View.VISIBLE);
+                secondary.setOnClickListener(v -> { step[0] = 2; render[0].run(); });
+                tertiary.setVisibility(View.GONE);
+            } else if (step[0] == 1) {
+                body.setText("עקוב אחרי הצעדים בדפדפן:\n\n1. לחץ על הכפתור למטה, ייפתח אתר טלגרם.\n2. הזן את מספר הטלפון שלך ולחץ Next.\n3. יגיע קוד לטלגרם הרשמית שלך, הזן אותו באתר.\n4. לחץ על API development tools.\n5. אם מבקש ליצור אפליקציה: בשם כתוב MeowGram, בשם הקצר meowgram, בפלטפורמה בחר Android, ולחץ Create application.\n6. יופיעו שני ערכים: api_id ו־api_hash. העתק אותם.\n7. חזור לכאן ולחץ \"העתקתי, להמשך\".");
+                primary.setText("פתח את אתר טלגרם");
+                primary.setOnClickListener(v -> {
+                    try {
+                        context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org")));
+                    } catch (Exception e) {
+                        error.setText("לא נמצא דפדפן. פתח ידנית: my.telegram.org");
+                    }
+                });
+                secondary.setText("העתקתי, להמשך");
+                secondary.setVisibility(View.VISIBLE);
+                secondary.setOnClickListener(v -> { step[0] = 2; render[0].run(); });
+                tertiary.setText("חזרה");
+                tertiary.setVisibility(View.VISIBLE);
+                tertiary.setOnClickListener(v -> { step[0] = 0; render[0].run(); });
+            } else {
+                body.setText("הדבק כאן את שני הערכים מהאתר.\n\nאם העתקת אותם, לחץ \"הדבק מהלוח\" והם יתמלאו לבד.\n\nאחרי השמירה האפליקציה תופעל מחדש, ואז הזן את מספר הטלפון שלך כרגיל.");
+                // Auto-fill from clipboard if it already holds both values.
+                fillApiFieldsFromClipboard(context, apiIdField, apiHashField, false);
+                primary.setText("שמור והפעל מחדש");
+                primary.setOnClickListener(v -> {
+                    String apiIdText = apiIdField.getText().toString().trim();
+                    String apiHash = apiHashField.getText().toString().trim().toLowerCase();
+                    int apiId = 0;
+                    try {
+                        apiId = Integer.parseInt(apiIdText);
+                    } catch (Exception ignored) {}
+                    if (apiId <= 0) {
+                        error.setText("ה־api_id חייב להיות מספר בלבד, בלי אותיות ובלי רווחים. בדוק שהעתקת את המספר הנכון מהאתר.");
+                        return;
+                    }
+                    if (!apiHash.matches("[0-9a-f]{32}")) {
+                        error.setText("ה־api_hash חייב להיות בדיוק 32 תווים של אותיות ומספרים. נראה שחסר חלק או שהועתק משהו אחר, נסה להעתיק שוב מהאתר.");
+                        return;
+                    }
+                    BuildVars.saveApiCredentials(apiId, apiHash);
+                    Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+                    if (intent != null) {
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                        context.startActivity(intent);
+                    }
+                    System.exit(0);
+                });
+                secondary.setText("הדבק מהלוח");
+                secondary.setVisibility(View.VISIBLE);
+                secondary.setOnClickListener(v -> {
+                    if (!fillApiFieldsFromClipboard(context, apiIdField, apiHashField, true)) {
+                        error.setText("לא מצאתי מפתח בלוח. העתק את ה־api_id וה־api_hash מהאתר ונסה שוב, או הדבק ידנית בשדות.");
+                    } else {
+                        error.setText("");
+                    }
+                });
+                tertiary.setText("חזרה להדרכה");
+                tertiary.setVisibility(View.VISIBLE);
+                tertiary.setOnClickListener(v -> { step[0] = 1; render[0].run(); });
             }
-            BuildVars.saveApiCredentials(apiId, apiHash);
-            Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-            if (intent != null) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                context.startActivity(intent);
+        };
+        render[0].run();
+        showDialog(dialog);
+    }
+
+    // MeowGram: parse api_id/api_hash out of clipboard text, if present.
+    // Handles labeled copies ("api_id: 12345 api_hash: abc...") and bare
+    // values. Only fills empty fields unless force is set.
+    private boolean fillApiFieldsFromClipboard(Context context, EditText apiIdField, EditText apiHashField, boolean force) {
+        try {
+            ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard == null || !clipboard.hasPrimaryClip()) {
+                return false;
             }
-            System.exit(0);
-        });
-        builder.setNegativeButton("ביטול", null);
-        showDialog(builder.create());
+            CharSequence clip = clipboard.getPrimaryClip().getItemAt(0).coerceToText(context);
+            if (clip == null) {
+                return false;
+            }
+            String text = clip.toString();
+            String foundHash = null;
+            java.util.regex.Matcher hashMatcher = java.util.regex.Pattern.compile("\\b[0-9a-fA-F]{32}\\b").matcher(text);
+            if (hashMatcher.find()) {
+                foundHash = hashMatcher.group().toLowerCase();
+            }
+            String foundId = null;
+            java.util.regex.Matcher labeled = java.util.regex.Pattern.compile("api_id\\D{0,10}(\\d{4,12})", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text);
+            if (labeled.find()) {
+                foundId = labeled.group(1);
+            } else {
+                String withoutHash = foundHash != null ? text.replaceAll("[0-9a-fA-F]{32}", " ") : text;
+                java.util.regex.Matcher numbers = java.util.regex.Pattern.compile("\\b\\d{4,12}\\b").matcher(withoutHash);
+                if (numbers.find()) {
+                    foundId = numbers.group();
+                }
+            }
+            boolean filled = false;
+            if (foundId != null && (force || apiIdField.getText().toString().trim().isEmpty())) {
+                apiIdField.setText(foundId);
+                filled = true;
+            }
+            if (foundHash != null && (force || apiHashField.getText().toString().trim().isEmpty())) {
+                apiHashField.setText(foundHash);
+                filled = true;
+            }
+            return filled;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void onFieldError(View view, boolean allowErrorSelection) {
