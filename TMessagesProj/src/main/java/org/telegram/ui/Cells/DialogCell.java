@@ -2167,11 +2167,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         if (unreadCount > mentionCount) {
                             drawCount = true;
                             drawMention = false;
-                            countString = String.format("%d", unreadCount + mentionCount);
+                            countString = org.telegram.messenger.MeowSettings.hideUnreadCount() ? "•" : String.format("%d", unreadCount + mentionCount);
                         } else {
                             drawCount = false;
                             drawMention = true;
-                            mentionString = String.format("%d", unreadCount + mentionCount);
+                            mentionString = org.telegram.messenger.MeowSettings.hideUnreadCount() ? "•" : String.format("%d", unreadCount + mentionCount);
                         }
                     } else {
                         drawCount = false;
@@ -2185,7 +2185,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         showChecks = false;
                     } else if (unreadCount != 0) {
                         drawCount = true;
-                        countString = String.format("%d", unreadCount);
+                        countString = org.telegram.messenger.MeowSettings.hideUnreadCount() ? "•" : String.format("%d", unreadCount);
                     } else if (markUnread) {
                         drawCount = true;
                         countString = "";

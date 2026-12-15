@@ -41,6 +41,9 @@ public class MeowSettings {
     public static final String KEY_ONE_TIME_INVITE = "one_time_invite";
     public static final String KEY_HOW_OTHERS_SEE_ME = "how_others_see_me";
     public static final String KEY_DEV_MODE = "dev_mode";
+    public static final String KEY_HIDE_UNREAD_COUNT = "hide_unread_count";
+    public static final String KEY_NO_LINK_PREVIEW = "no_link_preview";
+    public static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
     private static final String KEY_FAKE_LOCATION_RADIUS = "fake_location_radius";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
     private static final String KEY_LAST_SAVE_AS_URI = "last_save_as_uri";
@@ -157,6 +160,9 @@ public class MeowSettings {
     public static boolean oneTimeInvite() { return getBool(KEY_ONE_TIME_INVITE); }
     public static boolean howOthersSeeMe() { return getBool(KEY_HOW_OTHERS_SEE_ME); }
     public static boolean devMode() { return getBool(KEY_DEV_MODE); }
+    public static boolean hideUnreadCount() { return getBool(KEY_HIDE_UNREAD_COUNT); }
+    public static boolean noLinkPreview() { return getBool(KEY_NO_LINK_PREVIEW); }
+    public static boolean keepScreenOn() { return getBool(KEY_KEEP_SCREEN_ON); }
 
     public static int fakeLocationRadius() {
         SharedPreferences p = prefs();

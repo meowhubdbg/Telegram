@@ -194,6 +194,15 @@ public class MeowSettingsActivity extends BaseFragment {
                 MeowSettings.KEY_DEV_MODE);
 
         addHeader(context, "צ׳אטים");
+        addToggle(context, "הסתרת מספר הודעות שלא נקראו",
+                "ברשימת הצ׳אטים יופיע סימן קטן במקום המספר, כדי שלא ילחיץ",
+                MeowSettings.KEY_HIDE_UNREAD_COUNT);
+        addToggle(context, "שליחת קישורים בלי תצוגה מקדימה",
+                "קישורים שתשלח יופיעו כקישור נקי, בלי תמונה וכותרת של האתר",
+                MeowSettings.KEY_NO_LINK_PREVIEW);
+        addToggle(context, "המסך נשאר דולק בצ׳אט",
+                "כשאתה בתוך צ׳אט המסך לא יכבה מעצמו (צורך יותר סוללה)",
+                MeowSettings.KEY_KEEP_SCREEN_ON);
         addToggle(context, "כינויים מקומיים",
                 "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
                 MeowSettings.KEY_ALIASES);

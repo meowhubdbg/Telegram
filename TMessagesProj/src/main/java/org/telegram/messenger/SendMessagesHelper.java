@@ -3609,7 +3609,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (message != null) {
             req.message = message;
             req.flags |= 2048;
-            req.no_webpage = !searchLinks;
+            req.no_webpage = !searchLinks || MeowSettings.noLinkPreview();
         }
         if (messageObject.messageOwner != null && (messageObject.messageOwner.flags & 1073741824) != 0) {
             req.quick_reply_shortcut_id = messageObject.messageOwner.quick_reply_shortcut_id;
@@ -5487,7 +5487,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                         if (newMsg.from_id != null) {
                             reqSend.send_as = getMessagesController().getInputPeer(newMsg.from_id);
                         }
-                        if (!searchLinks) {
+                        if (!searchLinks || MeowSettings.noLinkPreview()) {
                             reqSend.no_webpage = true;
                         }
                         if (entities != null && !entities.isEmpty()) {
