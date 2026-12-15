@@ -1249,8 +1249,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle("הגדרת MeowGram");
         builder.setView(scroll);
-        builder.setCancelable(false);
         AlertDialog dialog = builder.create();
+        dialog.setCancelable(false);
 
         final int[] step = {0};
         Runnable[] render = new Runnable[1];
