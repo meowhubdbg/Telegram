@@ -203,6 +203,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "המסך נשאר דולק בצ׳אט",
                 "כשאתה בתוך צ׳אט המסך לא יכבה מעצמו (צורך יותר סוללה)",
                 MeowSettings.KEY_KEEP_SCREEN_ON);
+        addToggle(context, "הסתרת נקודת ״מחובר״ ברשימה",
+                "הנקודה הירוקה ליד תמונות ברשימת הצ׳אטים לא תופיע",
+                MeowSettings.KEY_HIDE_ONLINE_DOT);
+        addToggle(context, "הסתרת מונה צפיות בערוצים",
+                "ליד הודעות בערוצים לא יופיע כמה אנשים צפו בהן",
+                MeowSettings.KEY_HIDE_VIEWS_COUNT);
+        addToggle(context, "בלי תגובה בלחיצה כפולה",
+                "לחיצה כפולה על הודעה לא תשים תגובה בטעות",
+                MeowSettings.KEY_NO_DOUBLE_TAP_REACTION);
         addToggle(context, "כינויים מקומיים",
                 "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
                 MeowSettings.KEY_ALIASES);

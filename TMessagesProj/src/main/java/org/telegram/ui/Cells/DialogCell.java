@@ -867,6 +867,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
     }
 
     private boolean isOnline() {
+        if (org.telegram.messenger.MeowSettings.hideOnlineDot()) {
+            return false;
+        }
         if (isForumCell()) {
             return false;
         }
