@@ -59,6 +59,7 @@ public class MeowSettings {
     private static final String KEY_FAKE_TO_HOUR = "fake_to_hour";
     private static final String KEY_EMERGENCY_CODE_HASH = "emergency_code_sha256";
     private static final String KEY_VOICE_EFFECT = "voice_effect";
+    private static final String KEY_CALL_VOICE_EFFECT = "call_voice_effect";
     private static final String KEY_ICON_CHOICE = "icon_choice";
     public static final String DEFAULT_ICON = "org.telegram.messenger.DefaultIcon";
 
@@ -425,6 +426,19 @@ public class MeowSettings {
             return;
         }
         p.edit().putInt(KEY_VOICE_EFFECT, v < 0 || v > 3 ? 0 : v).apply();
+    }
+
+    // ---- call voice changer: 0=off, 1=high, 2=low, 3=robot ----
+    public static int callVoiceEffect() {
+        SharedPreferences p = prefs();
+        if (p == null) return 0;
+        int v = p.getInt(KEY_CALL_VOICE_EFFECT, 0);
+        return v < 0 || v > 3 ? 0 : v;
+    }
+    public static void setCallVoiceEffect(int v) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt(KEY_CALL_VOICE_EFFECT, v < 0 || v > 3 ? 0 : v).apply();
+        MeowCallVoice.setEffect(v);
     }
 
     // ---- launcher icon choice (activity-alias class name) ----

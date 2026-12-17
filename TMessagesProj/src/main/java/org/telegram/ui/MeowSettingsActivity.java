@@ -247,6 +247,9 @@ public class MeowSettingsActivity extends BaseFragment {
         addAction(context, "אפקט קול",
                 VOICE_EFFECT_NAMES[MeowSettings.voiceEffect()],
                 this::showVoiceEffectPicker);
+        addAction(context, "משנה קול לשיחות",
+                VOICE_EFFECT_NAMES[MeowSettings.callVoiceEffect()] + " · חל מהשיחה הבאה",
+                this::showCallVoiceEffectPicker);
         addAction(context, "אייקון האפליקציה",
                 iconName(MeowSettings.iconChoice()),
                 this::showIconPicker);
@@ -722,6 +725,26 @@ public class MeowSettingsActivity extends BaseFragment {
         builder.setTitle("אפקט קול");
         builder.setItems(items, (dialog, which) -> {
             MeowSettings.setVoiceEffect(which);
+            buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    private void showCallVoiceEffectPicker() {
+        Context context = getParentActivity();
+        if (context == null) {
+            return;
+        }
+        CharSequence[] items = new CharSequence[VOICE_EFFECT_NAMES.length];
+        int current = MeowSettings.callVoiceEffect();
+        for (int i = 0; i < VOICE_EFFECT_NAMES.length; i++) {
+            items[i] = i == current ? "✓ " + VOICE_EFFECT_NAMES[i] : VOICE_EFFECT_NAMES[i];
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("משנה קול לשיחות");
+        builder.setItems(items, (dialog, which) -> {
+            MeowSettings.setCallVoiceEffect(which);
             buildContent(contentLayout.getContext());
         });
         builder.setNegativeButton("ביטול", null);

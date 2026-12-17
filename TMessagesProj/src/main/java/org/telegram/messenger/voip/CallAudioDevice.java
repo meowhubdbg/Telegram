@@ -11,6 +11,8 @@ import androidx.annotation.Keep;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.MeowCallVoice;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.SharedConfig;
 import org.webrtc.ContextUtils;
@@ -59,6 +61,11 @@ public final class CallAudioDevice {
 
     /** The ADM for a new call of this account. */
     public static int getMode(int account) {
+        // MeowGram voice changer processes samples in the Java ADM; force it while enabled.
+        JavaAudioDeviceModule.setMeowProcessor(MeowCallVoice.INSTANCE);
+        if (MeowSettings.callVoiceEffect() != 0) {
+            return prepare(MODE_JAVA);
+        }
         final String name = getModeName(account);
         final int mode;
         if (NAME_OPENSLES.equals(name)) {

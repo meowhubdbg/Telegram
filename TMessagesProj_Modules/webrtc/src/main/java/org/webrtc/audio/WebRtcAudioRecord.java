@@ -45,6 +45,12 @@ import org.webrtc.audio.JavaAudioDeviceModule.AudioRecordStateCallback;
 import org.webrtc.audio.JavaAudioDeviceModule.SamplesReadyCallback;
 
 class WebRtcAudioRecord {
+  // MeowGram: optional in-place processor for recorded samples (voice changer).
+  private static volatile MeowAudioProcessor meowProcessor;
+  public static void setMeowProcessor(MeowAudioProcessor processor) {
+    meowProcessor = processor;
+  }
+
   private static final String TAG = "WebRtcAudioRecordExternal";
 
   // Requested size of each recorded buffer provided to the client.
@@ -141,6 +147,12 @@ class WebRtcAudioRecord {
           if (microphoneMute) {
             byteBuffer.clear();
             byteBuffer.put(emptyBytes);
+          } else if (meowProcessor != null) {
+            try {
+              meowProcessor.process(byteBuffer, bytesRead, audioRecord.getSampleRate(),
+                  audioRecord.getChannelCount());
+            } catch (Throwable ignored) {
+            }
           }
           // It's possible we've been shut down during the read, and stopRecording() tried and
           // failed to join this thread. To be a bit safer, try to avoid calling any native methods

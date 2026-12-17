@@ -28,6 +28,11 @@ import org.webrtc.Logging;
 public class JavaAudioDeviceModule implements AudioDeviceModule {
   private static final String TAG = "JavaAudioDeviceModule";
 
+  /** MeowGram: in-place processor for recorded samples (voice changer). */
+  public static void setMeowProcessor(MeowAudioProcessor processor) {
+    WebRtcAudioRecord.setMeowProcessor(processor);
+  }
+
   public static Builder builder(Context context) {
     return new Builder(context);
   }
