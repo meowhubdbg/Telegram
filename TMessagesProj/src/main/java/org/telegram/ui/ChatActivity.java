@@ -1745,13 +1745,14 @@ public class ChatActivity extends BaseFragment implements
 
     // MeowGram: send the same message N times with a delay between sends.
     private void meowShowRepeatSendDialog() {
-        Context context = getParentActivity();
-        if (context == null) {
-            context = getContext();
+        Context ctx = getParentActivity();
+        if (ctx == null) {
+            ctx = getContext();
         }
-        if (context == null) {
+        if (ctx == null) {
             return;
         }
+        final Context context = ctx;
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(24), dp(8), dp(24), dp(4));
