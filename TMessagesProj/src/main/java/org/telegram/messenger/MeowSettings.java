@@ -250,6 +250,21 @@ public class MeowSettings {
         setDialogBool("typing_hidden:", dialogId, v);
     }
 
+    /** Auto-reaction config for a dialog: ""=off, "all"=random from all, else comma-separated emojis. */
+    public static String autoReact(long dialogId) {
+        SharedPreferences p = prefs();
+        if (p == null) return "";
+        String v = p.getString("autoreact:" + dialogId, "");
+        return v == null ? "" : v;
+    }
+
+    public static void setAutoReact(long dialogId, String v) {
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        if (v == null || v.isEmpty()) p.edit().remove("autoreact:" + dialogId).apply();
+        else p.edit().putString("autoreact:" + dialogId, v).apply();
+    }
+
     public static boolean isLockedDialog(long dialogId) {
         return getDialogBool("locked:", dialogId);
     }

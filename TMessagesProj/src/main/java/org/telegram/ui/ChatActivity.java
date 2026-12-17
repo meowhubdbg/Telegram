@@ -1742,6 +1742,126 @@ public class ChatActivity extends BaseFragment implements
     private final static int chat_menu_topic_create = 73;
     private final static int meow_mark_read = 9901;
     private final static int meow_repeat_send = 9902;
+    private final static int meow_auto_react = 9903;
+
+
+    // MeowGram: automatic reaction on every new incoming message in this chat.
+    private void meowShowAutoReactDialog() {
+        Context ctx = getParentActivity();
+        if (ctx == null) {
+            ctx = getContext();
+        }
+        if (ctx == null) {
+            return;
+        }
+        final Context context = ctx;
+        final long did = dialog_id;
+        String current = org.telegram.messenger.MeowSettings.autoReact(did);
+        final java.util.LinkedHashSet<String> selected = new java.util.LinkedHashSet<>();
+        if (!current.isEmpty() && !"all".equals(current)) {
+            for (String e : current.split(",")) {
+                if (!e.trim().isEmpty()) {
+                    selected.add(e.trim());
+                }
+            }
+        }
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        TextView hint = new TextView(context);
+        hint.setText("כל הודעה חדשה בצ׳אט הזה תקבל ריאקשן אוטומטי. בחר אימוג׳י אחד, כמה אימוג׳ים (אחד מהם אקראית), או הכל אקראי.");
+        layout.addView(hint);
+
+        LinearLayout modeRow = new LinearLayout(context);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setPadding(0, dp(12), 0, dp(8));
+        TextView offButton = new TextView(context);
+        offButton.setText("כיבוי");
+        offButton.setTextSize(16);
+        offButton.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView allButton = new TextView(context);
+        allButton.setText("הכל אקראי 🎲");
+        allButton.setTextSize(16);
+        allButton.setPadding(dp(16), dp(8), dp(16), dp(8));
+        modeRow.addView(offButton);
+        modeRow.addView(allButton);
+        layout.addView(modeRow);
+
+        java.util.List<org.telegram.tgnet.TLRPC.TL_availableReaction> reactions =
+                org.telegram.messenger.MediaDataController.getInstance(currentAccount).getReactionsList();
+        java.util.ArrayList<String> emojis = new java.util.ArrayList<>();
+        if (reactions != null) {
+            for (org.telegram.tgnet.TLRPC.TL_availableReaction r : reactions) {
+                if (r != null && !r.inactive && r.reaction != null && !r.reaction.isEmpty()) {
+                    emojis.add(r.reaction);
+                }
+            }
+        }
+        if (emojis.isEmpty()) {
+            String[] fallback = {"❤️", "👍", "🔥", "😂", "😍", "👏", "😮", "😢", "🙏", "👌", "🎉", "💯"};
+            java.util.Collections.addAll(emojis, fallback);
+        }
+        android.widget.GridLayout grid = new android.widget.GridLayout(context);
+        grid.setColumnCount(7);
+        for (String emoji : emojis) {
+            TextView cell = new TextView(context);
+            cell.setText(emoji);
+            cell.setTextSize(26);
+            cell.setGravity(android.view.Gravity.CENTER);
+            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
+            if (selected.contains(emoji)) {
+                cell.setBackgroundColor(0x5533B5E5);
+            }
+            cell.setOnClickListener(v -> {
+                if (selected.contains(emoji)) {
+                    selected.remove(emoji);
+                    cell.setBackgroundColor(0x00000000);
+                } else {
+                    selected.add(emoji);
+                    cell.setBackgroundColor(0x5533B5E5);
+                }
+            });
+            grid.addView(cell);
+        }
+        android.widget.ScrollView scroll = new android.widget.ScrollView(context);
+        scroll.addView(grid);
+        layout.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(320)));
+
+        AlertDialog dialog = new AlertDialog.Builder(context, themeDelegate)
+                .setTitle("ריאקשן אוטומטי")
+                .setView(layout)
+                .setPositiveButton("שמור", null)
+                .setNegativeButton("ביטול", null)
+                .create();
+        offButton.setOnClickListener(v -> {
+            org.telegram.messenger.MeowSettings.setAutoReact(did, "");
+            Toast.makeText(context, "ריאקשן אוטומטי כובה בצ׳אט הזה", Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+        allButton.setOnClickListener(v -> {
+            org.telegram.messenger.MeowSettings.setAutoReact(did, "all");
+            Toast.makeText(context, "ריאקשן אוטומטי: הכל אקראי 🎲", Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+        dialog.setOnShowListener(d -> {
+            View button = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            if (button == null) {
+                return;
+            }
+            button.setOnClickListener(v -> {
+                if (selected.isEmpty()) {
+                    Toast.makeText(context, "בחר לפחות אימוג׳י אחד, או כיבוי / הכל אקראי", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                org.telegram.messenger.MeowSettings.setAutoReact(did, String.join(",", selected));
+                Toast.makeText(context, "ריאקשן אוטומטי: " + String.join(" ", selected), Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
 
     // MeowGram: send the same message N times with a delay between sends.
     private void meowShowRepeatSendDialog() {
@@ -3950,6 +4070,8 @@ public class ChatActivity extends BaseFragment implements
                     getMessagesController().meowMarkReadNow(dialog_id, getThreadId());
                 } else if (id == meow_repeat_send) {
                     meowShowRepeatSendDialog();
+                } else if (id == meow_auto_react) {
+                    meowShowAutoReactDialog();
                 } else if (id == view_as_topics) {
                     if (getUserConfig().getClientUserId() == dialog_id) {
                         getMessagesController().setSavedViewAs(true);
@@ -4507,6 +4629,16 @@ public class ChatActivity extends BaseFragment implements
                 headerItem.lazilyAddSubItem(meow_mark_read, R.drawable.msg_markunread, "סמן כנקרא");
             }
             headerItem.lazilyAddSubItem(meow_repeat_send, R.drawable.msg_send, "שליחה חוזרת");
+            {
+                String meowAutoReactConfig = org.telegram.messenger.MeowSettings.autoReact(dialog_id);
+                String meowAutoReactLabel = "ריאקשן אוטומטי";
+                if ("all".equals(meowAutoReactConfig)) {
+                    meowAutoReactLabel = "ריאקשן אוטומטי: הכל 🎲";
+                } else if (!meowAutoReactConfig.isEmpty()) {
+                    meowAutoReactLabel = "ריאקשן אוטומטי: " + meowAutoReactConfig.replace(",", " ");
+                }
+                headerItem.lazilyAddSubItem(meow_auto_react, R.drawable.msg_emoji_smiles, meowAutoReactLabel);
+            }
 
             if (currentUser != null && currentUser.self && chatMode != MODE_SAVED) {
                 savedChatsItem = headerItem.lazilyAddSubItem(view_as_topics, R.drawable.msg_topics, LocaleController.getString(R.string.SavedViewAsChats));
