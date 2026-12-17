@@ -738,11 +738,11 @@ public class SharedConfig {
     }
 
     public static boolean isAutoplayVideo() {
-        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_VIDEOS);
+        return !MeowSettings.noAutoplayMedia() && LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_VIDEOS);
     }
 
     public static boolean isAutoplayGifs() {
-        return LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_GIFS);
+        return !MeowSettings.noAutoplayMedia() && LiteMode.isEnabled(LiteMode.FLAG_AUTOPLAY_GIFS);
     }
 
     public static boolean isPassportConfigLoaded() {

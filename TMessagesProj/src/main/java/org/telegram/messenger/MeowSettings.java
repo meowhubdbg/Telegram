@@ -47,6 +47,9 @@ public class MeowSettings {
     public static final String KEY_HIDE_ONLINE_DOT = "hide_online_dot";
     public static final String KEY_HIDE_VIEWS_COUNT = "hide_views_count";
     public static final String KEY_NO_DOUBLE_TAP_REACTION = "no_double_tap_reaction";
+    public static final String KEY_HIDE_TYPING_IN_LIST = "hide_typing_in_list";
+    public static final String KEY_HIDE_READ_TICKS = "hide_read_ticks";
+    public static final String KEY_NO_AUTOPLAY_MEDIA = "no_autoplay_media";
     private static final String KEY_FAKE_LOCATION_RADIUS = "fake_location_radius";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
     private static final String KEY_LAST_SAVE_AS_URI = "last_save_as_uri";
@@ -169,6 +172,9 @@ public class MeowSettings {
     public static boolean hideOnlineDot() { return getBool(KEY_HIDE_ONLINE_DOT); }
     public static boolean hideViewsCount() { return getBool(KEY_HIDE_VIEWS_COUNT); }
     public static boolean noDoubleTapReaction() { return getBool(KEY_NO_DOUBLE_TAP_REACTION); }
+    public static boolean hideTypingInList() { return getBool(KEY_HIDE_TYPING_IN_LIST); }
+    public static boolean hideReadTicks() { return getBool(KEY_HIDE_READ_TICKS); }
+    public static boolean noAutoplayMedia() { return getBool(KEY_NO_AUTOPLAY_MEDIA); }
 
     public static int fakeLocationRadius() {
         SharedPreferences p = prefs();

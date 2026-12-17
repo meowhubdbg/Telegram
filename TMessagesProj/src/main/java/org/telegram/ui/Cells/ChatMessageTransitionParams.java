@@ -17,6 +17,7 @@ import android.text.SpannableStringBuilder;
 import android.text.StaticLayout;
 import android.text.TextUtils;
 
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
 import org.telegram.messenger.RichMessageLayout;
@@ -1045,6 +1046,10 @@ public class ChatMessageTransitionParams {
                 drawCheck1 = false;
                 drawCheck2 = false;
                 drawClock = false;
+            }
+            if (MeowSettings.hideReadTicks()) {
+                drawCheck1 = false;
+                drawCheck2 = false;
             }
             return (drawCheck1 ? 1 : 0) | (drawCheck2 ? 2 : 0) | (drawClock ? 4 : 0) | (drawError ? 8 : 0);
         } else {

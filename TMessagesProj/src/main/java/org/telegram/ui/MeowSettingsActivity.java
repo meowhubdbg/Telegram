@@ -212,6 +212,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "בלי תגובה בלחיצה כפולה",
                 "לחיצה כפולה על הודעה לא תשים תגובה בטעות",
                 MeowSettings.KEY_NO_DOUBLE_TAP_REACTION);
+        addToggle(context, "הסתרת ״מקליד…״ ברשימת הצ׳אטים",
+                "ברשימה לא יופיע מי מקליד עכשיו, תישאר ההודעה האחרונה",
+                MeowSettings.KEY_HIDE_TYPING_IN_LIST);
+        addToggle(context, "הסתרת סימני הווי ליד ההודעות שלי",
+                "לא יופיעו ווי אחד או שניים ליד הודעות ששלחת (שעון שליחה ושגיאה עדיין יופיעו)",
+                MeowSettings.KEY_HIDE_READ_TICKS);
+        addToggle(context, "בלי הפעלה אוטומטית של GIF וסרטונים",
+                "GIF וסרטונים בצ׳אט לא יתנגנו לבד, רק בלחיצה שלך",
+                MeowSettings.KEY_NO_AUTOPLAY_MEDIA);
         addToggle(context, "כינויים מקומיים",
                 "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
                 MeowSettings.KEY_ALIASES);

@@ -1345,7 +1345,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         CharSequence messageNameString = null;
         CharSequence printingString = null;
         CharSequence buttonString = null;
-        if (!isForumCell() && (isDialogCell || isTopic)) {
+        if (!isForumCell() && (isDialogCell || isTopic) && !org.telegram.messenger.MeowSettings.hideTypingInList()) {
             printingString = MessagesController.getInstance(currentAccount).getPrintingString(currentDialogId, getTopicId(), true);
         }
         currentMessagePaint = Theme.dialogs_messagePaint[paintIndex];
