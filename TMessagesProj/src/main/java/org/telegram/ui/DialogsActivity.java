@@ -13804,6 +13804,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             });
         });
         io.addGap();
+        // MeowGram: mark every chat as read from the three-dots menu
+        io.add(R.drawable.msg_markread, "סמן הכל כנקרא", () -> {
+            ArrayList<TLRPC.Dialog> unread = new ArrayList<>();
+            for (TLRPC.Dialog dialog : getMessagesController().getAllDialogs()) {
+                if (dialog != null && !(dialog instanceof TLRPC.TL_dialogFolder)
+                        && (dialog.unread_count > 0 || dialog.unread_mark)) {
+                    unread.add(dialog);
+                }
+            }
+            if (!unread.isEmpty()) {
+                markDialogsAsRead(unread);
+            }
+        });
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });

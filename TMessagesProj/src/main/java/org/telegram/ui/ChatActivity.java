@@ -1741,6 +1741,105 @@ public class ChatActivity extends BaseFragment implements
 
     private final static int chat_menu_topic_create = 73;
     private final static int meow_mark_read = 9901;
+    private final static int meow_repeat_send = 9902;
+
+    // MeowGram: send the same message N times with a delay between sends.
+    private void meowShowRepeatSendDialog() {
+        Context context = getParentActivity();
+        if (context == null) {
+            context = getContext();
+        }
+        if (context == null) {
+            return;
+        }
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(24), dp(8), dp(24), dp(4));
+
+        TextView messageLabel = new TextView(context);
+        messageLabel.setText("הודעה");
+        layout.addView(messageLabel);
+        EditText messageField = new EditText(context);
+        messageField.setHint("מה לשלוח?");
+        if (chatActivityEnterView != null && chatActivityEnterView.getFieldText() != null) {
+            messageField.setText(chatActivityEnterView.getFieldText());
+        }
+        layout.addView(messageField);
+
+        TextView countLabel = new TextView(context);
+        countLabel.setText("כמה פעמים? (1–100)");
+        countLabel.setPadding(0, dp(14), 0, 0);
+        layout.addView(countLabel);
+        EditText countField = new EditText(context);
+        countField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        countField.setText("5");
+        layout.addView(countField);
+
+        TextView delayLabel = new TextView(context);
+        delayLabel.setText("דיליי בשניות בין שליחה לשליחה (0–60)");
+        delayLabel.setPadding(0, dp(14), 0, 0);
+        layout.addView(delayLabel);
+        EditText delayField = new EditText(context);
+        delayField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        delayField.setText("2");
+        layout.addView(delayField);
+
+        AlertDialog dialog = new AlertDialog.Builder(context, themeDelegate)
+                .setTitle("שליחה חוזרת")
+                .setView(layout)
+                .setPositiveButton("התחל", null)
+                .setNegativeButton("ביטול", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            View button = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            if (button == null) {
+                return;
+            }
+            button.setOnClickListener(v -> {
+                String text = messageField.getText() != null ? messageField.getText().toString().trim() : "";
+                int count;
+                int delaySeconds;
+                try {
+                    count = Integer.parseInt(countField.getText().toString().trim());
+                    delaySeconds = Integer.parseInt(delayField.getText().toString().trim());
+                } catch (Exception e) {
+                    Toast.makeText(context, "מספר פעמים ודיליי חייבים להיות מספרים", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (text.isEmpty()) {
+                    Toast.makeText(context, "צריך לכתוב הודעה", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (count < 1 || count > 100) {
+                    Toast.makeText(context, "מספר פעמים חייב להיות בין 1 ל־100", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (delaySeconds < 0 || delaySeconds > 60) {
+                    Toast.makeText(context, "הדיליי חייב להיות בין 0 ל־60 שניות", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                dialog.dismiss();
+                final long did = dialog_id;
+                final int account = currentAccount;
+                final MessageObject thread = getThreadMessage();
+                Toast.makeText(context, "השליחה החוזרת התחילה: " + count + " פעמים", Toast.LENGTH_SHORT).show();
+                final int[] sent = {0};
+                final Runnable[] sendNext = new Runnable[1];
+                sendNext[0] = () -> {
+                    SendMessagesHelper.getInstance(account).sendMessage(
+                            SendMessagesHelper.SendMessageParams.of(text, did, null, thread, null, false, null, null, null, true, 0, 0, null, false));
+                    sent[0]++;
+                    if (sent[0] < count) {
+                        AndroidUtilities.runOnUIThread(sendNext[0], delaySeconds * 1000L);
+                    } else {
+                        Toast.makeText(context, "השליחה החוזרת הסתיימה", Toast.LENGTH_SHORT).show();
+                    }
+                };
+                sendNext[0].run();
+            });
+        });
+        showDialog(dialog);
+    }
     private final static int chat_menu_topics_panel = 75;
 
     private final static int id_chat_compose_panel = 1000;
@@ -3848,6 +3947,8 @@ public class ChatActivity extends BaseFragment implements
                     }
                 } else if (id == meow_mark_read) {
                     getMessagesController().meowMarkReadNow(dialog_id, getThreadId());
+                } else if (id == meow_repeat_send) {
+                    meowShowRepeatSendDialog();
                 } else if (id == view_as_topics) {
                     if (getUserConfig().getClientUserId() == dialog_id) {
                         getMessagesController().setSavedViewAs(true);
@@ -4404,6 +4505,7 @@ public class ChatActivity extends BaseFragment implements
             if (org.telegram.messenger.MeowSettings.manualRead()) {
                 headerItem.lazilyAddSubItem(meow_mark_read, R.drawable.msg_markunread, "סמן כנקרא");
             }
+            headerItem.lazilyAddSubItem(meow_repeat_send, R.drawable.msg_send, "שליחה חוזרת");
 
             if (currentUser != null && currentUser.self && chatMode != MODE_SAVED) {
                 savedChatsItem = headerItem.lazilyAddSubItem(view_as_topics, R.drawable.msg_topics, LocaleController.getString(R.string.SavedViewAsChats));
