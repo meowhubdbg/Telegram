@@ -505,6 +505,10 @@ public class NotificationsController extends BaseController implements Notificat
         inChatSoundEnabled = value;
     }
 
+    public long getOpenedDialogId() {
+        return openedDialogId;
+    }
+
     public void setOpenedDialogId(long dialog_id, long topicId) {
         notificationsQueue.postRunnable(() -> {
             openedDialogId = dialog_id;

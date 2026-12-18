@@ -1765,53 +1765,71 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
         }
+        final int textColor = getThemedColor(Theme.key_dialogTextBlack);
+        final int accentColor = getThemedColor(Theme.key_windowBackgroundWhiteBlueText);
+        final int selectedBg = (accentColor & 0x00FFFFFF) | 0x33000000;
+
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(20), dp(8), dp(20), dp(4));
 
         TextView hint = new TextView(context);
         hint.setText("כל הודעה חדשה בצ׳אט הזה תקבל ריאקשן אוטומטי. בחר אימוג׳י אחד, כמה אימוג׳ים (אחד מהם אקראית), או הכל אקראי.");
+        hint.setTextColor(textColor);
+        hint.setTextSize(15);
         layout.addView(hint);
+
+        android.widget.CheckBox backgroundBox = new android.widget.CheckBox(context);
+        backgroundBox.setText("גם ברקע, בלי להיכנס לצ׳אט");
+        backgroundBox.setTextColor(textColor);
+        backgroundBox.setTextSize(16);
+        backgroundBox.setChecked(org.telegram.messenger.MeowSettings.autoReactBackground(did));
+        backgroundBox.setPadding(0, dp(10), 0, 0);
+        layout.addView(backgroundBox);
 
         LinearLayout modeRow = new LinearLayout(context);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setPadding(0, dp(12), 0, dp(8));
+        modeRow.setPadding(0, dp(8), 0, dp(4));
         TextView offButton = new TextView(context);
         offButton.setText("כיבוי");
+        offButton.setTextColor(accentColor);
         offButton.setTextSize(16);
         offButton.setPadding(dp(16), dp(8), dp(16), dp(8));
         TextView allButton = new TextView(context);
         allButton.setText("הכל אקראי 🎲");
+        allButton.setTextColor(accentColor);
         allButton.setTextSize(16);
         allButton.setPadding(dp(16), dp(8), dp(16), dp(8));
         modeRow.addView(offButton);
         modeRow.addView(allButton);
         layout.addView(modeRow);
 
+        // Full grid: every available Telegram reaction, plus a built-in full
+        // set merged in so the picker is never limited to a few emojis.
+        java.util.LinkedHashSet<String> emojiSet = new java.util.LinkedHashSet<>(selected);
         java.util.List<org.telegram.tgnet.TLRPC.TL_availableReaction> reactions =
                 org.telegram.messenger.MediaDataController.getInstance(currentAccount).getReactionsList();
-        java.util.ArrayList<String> emojis = new java.util.ArrayList<>();
         if (reactions != null) {
             for (org.telegram.tgnet.TLRPC.TL_availableReaction r : reactions) {
                 if (r != null && !r.inactive && r.reaction != null && !r.reaction.isEmpty()) {
-                    emojis.add(r.reaction);
+                    emojiSet.add(r.reaction);
                 }
             }
         }
-        if (emojis.isEmpty()) {
-            String[] fallback = {"❤️", "👍", "🔥", "😂", "😍", "👏", "😮", "😢", "🙏", "👌", "🎉", "💯"};
-            java.util.Collections.addAll(emojis, fallback);
-        }
+        String[] builtin = {"❤️", "👍", "👎", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊️", "🤡", "🥱", "🥴", "😍", "🐳", "❤️‍🔥", "🌚", "🌭", "💯", "🤣", "⚡", "🍌", "🏆", "💔", "🤨", "😐", "🍓", "🍾", "💋", "🖕", "😈", "😴", "😭", "🤓", "👻", "👨‍💻", "👀", "🎃", "🙈", "😇", "😨", "🤝", "✍️", "🤗", "🫡", "🎅", "🎄", "☃️", "💅", "🤪", "🗿", "🆒", "💘", "🙉", "🦄", "😘", "💊", "🙊", "😎", "👾", "🤷‍♂️", "🤷", "🤷‍♀️", "😡"};
+        java.util.Collections.addAll(emojiSet, builtin);
+        java.util.ArrayList<String> emojis = new java.util.ArrayList<>(emojiSet);
+
         android.widget.GridLayout grid = new android.widget.GridLayout(context);
         grid.setColumnCount(7);
-        for (String emoji : emojis) {
+        java.util.function.Consumer<String> addCell = emoji -> {
             TextView cell = new TextView(context);
             cell.setText(emoji);
             cell.setTextSize(26);
             cell.setGravity(android.view.Gravity.CENTER);
             cell.setPadding(dp(6), dp(6), dp(6), dp(6));
             if (selected.contains(emoji)) {
-                cell.setBackgroundColor(0x5533B5E5);
+                cell.setBackgroundColor(selectedBg);
             }
             cell.setOnClickListener(v -> {
                 if (selected.contains(emoji)) {
@@ -1819,15 +1837,37 @@ public class ChatActivity extends BaseFragment implements
                     cell.setBackgroundColor(0x00000000);
                 } else {
                     selected.add(emoji);
-                    cell.setBackgroundColor(0x5533B5E5);
+                    cell.setBackgroundColor(selectedBg);
                 }
             });
             grid.addView(cell);
+        };
+        for (String emoji : emojis) {
+            addCell.accept(emoji);
         }
         android.widget.ScrollView scroll = new android.widget.ScrollView(context);
         scroll.addView(grid);
         layout.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(320)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+
+        // Manual emoji entry: type or paste any emoji of your own.
+        LinearLayout manualRow = new LinearLayout(context);
+        manualRow.setOrientation(LinearLayout.HORIZONTAL);
+        manualRow.setPadding(0, dp(10), 0, 0);
+        EditText manualField = new EditText(context);
+        manualField.setHint("או הקלד אימוג׳י משלך…");
+        manualField.setTextColor(textColor);
+        manualField.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        manualField.setTextSize(18);
+        manualRow.addView(manualField, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView addButton = new TextView(context);
+        addButton.setText("הוסף");
+        addButton.setTextColor(accentColor);
+        addButton.setTextSize(16);
+        addButton.setPadding(dp(16), dp(8), dp(8), dp(8));
+        manualRow.addView(addButton);
+        layout.addView(manualRow);
 
         AlertDialog dialog = new AlertDialog.Builder(context, themeDelegate)
                 .setTitle("ריאקשן אוטומטי")
@@ -1835,13 +1875,35 @@ public class ChatActivity extends BaseFragment implements
                 .setPositiveButton("שמור", null)
                 .setNegativeButton("ביטול", null)
                 .create();
+        addButton.setOnClickListener(v -> {
+            String raw = manualField.getText() == null ? "" : manualField.getText().toString().trim();
+            if (raw.isEmpty()) {
+                Toast.makeText(context, "הקלד או הדבק אימוג׳י קודם", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            java.text.BreakIterator it = java.text.BreakIterator.getCharacterInstance();
+            it.setText(raw);
+            int end = it.next();
+            String emoji = end > 0 ? raw.substring(0, end) : raw;
+            if (!selected.contains(emoji)) {
+                selected.add(emoji);
+                if (!emojis.contains(emoji)) {
+                    emojis.add(emoji);
+                    addCell.accept(emoji);
+                }
+            }
+            manualField.setText("");
+            Toast.makeText(context, "נוסף " + emoji + " — לחץ שמור", Toast.LENGTH_SHORT).show();
+        });
         offButton.setOnClickListener(v -> {
             org.telegram.messenger.MeowSettings.setAutoReact(did, "");
+            org.telegram.messenger.MeowSettings.setAutoReactBackground(did, backgroundBox.isChecked());
             Toast.makeText(context, "ריאקשן אוטומטי כובה בצ׳אט הזה", Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
         allButton.setOnClickListener(v -> {
             org.telegram.messenger.MeowSettings.setAutoReact(did, "all");
+            org.telegram.messenger.MeowSettings.setAutoReactBackground(did, backgroundBox.isChecked());
             Toast.makeText(context, "ריאקשן אוטומטי: הכל אקראי 🎲", Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
@@ -1856,7 +1918,9 @@ public class ChatActivity extends BaseFragment implements
                     return;
                 }
                 org.telegram.messenger.MeowSettings.setAutoReact(did, String.join(",", selected));
-                Toast.makeText(context, "ריאקשן אוטומטי: " + String.join(" ", selected), Toast.LENGTH_SHORT).show();
+                org.telegram.messenger.MeowSettings.setAutoReactBackground(did, backgroundBox.isChecked());
+                Toast.makeText(context, "ריאקשן אוטומטי: " + String.join(" ", selected)
+                        + (backgroundBox.isChecked() ? " (גם ברקע)" : " (רק כשהצ׳אט פתוח)"), Toast.LENGTH_SHORT).show();
                 dialog.dismiss();
             });
         });

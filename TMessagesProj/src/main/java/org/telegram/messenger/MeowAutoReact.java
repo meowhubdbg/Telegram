@@ -45,6 +45,10 @@ public class MeowAutoReact {
                 if (config.isEmpty()) {
                     return;
                 }
+                if (!MeowSettings.autoReactBackground(dialogId)
+                        && NotificationsController.getInstance(account).getOpenedDialogId() != dialogId) {
+                    return; // user chose: only while this chat is open
+                }
                 for (MessageObject message : messages) {
                     maybeReact(account, dialogId, message, config);
                 }

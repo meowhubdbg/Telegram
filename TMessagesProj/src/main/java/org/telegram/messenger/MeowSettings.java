@@ -259,6 +259,18 @@ public class MeowSettings {
         return v == null ? "" : v;
     }
 
+    /** Auto-reaction also in background (chat not open). Default ON. */
+    public static boolean autoReactBackground(long dialogId) {
+        SharedPreferences p = prefs();
+        return p == null || p.getBoolean("autoreact_bg:" + dialogId, true);
+    }
+
+    public static void setAutoReactBackground(long dialogId, boolean v) {
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        p.edit().putBoolean("autoreact_bg:" + dialogId, v).apply();
+    }
+
     public static void setAutoReact(long dialogId, String v) {
         SharedPreferences p = prefs();
         if (p == null) return;
