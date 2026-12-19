@@ -1215,47 +1215,121 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         ScrollView scroll = new ScrollView(context);
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setPadding(padding, AndroidUtilities.dp(8), padding, AndroidUtilities.dp(8));
         scroll.addView(root);
 
+        // Step indicator so the user always knows where they are in the wizard.
+        TextView stepView = new TextView(context);
+        stepView.setTextSize(13);
+        stepView.setTypeface(AndroidUtilities.bold());
+        stepView.setTextColor(getThemedColor(Theme.key_dialogTextHint));
+        stepView.setPadding(0, 0, 0, AndroidUtilities.dp(8));
+        root.addView(stepView);
+
         TextView body = new TextView(context);
         body.setTextSize(15);
+        body.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
         root.addView(body);
 
+        // Persistent labels above the fields: a hint alone disappears once
+        // filled, leaving no way to tell api_id from api_hash.
+        TextView apiIdLabel = new TextView(context);
+        apiIdLabel.setText("api_id (רק מספרים)");
+        apiIdLabel.setTextSize(13);
+        apiIdLabel.setTypeface(AndroidUtilities.bold());
+        apiIdLabel.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        apiIdLabel.setPadding(0, AndroidUtilities.dp(12), 0, 0);
+        root.addView(apiIdLabel);
+
         EditText apiIdField = new EditText(context);
-        apiIdField.setHint("api_id (רק מספרים)");
+        apiIdField.setId(View.generateViewId());
+        apiIdLabel.setLabelFor(apiIdField.getId());
+        apiIdField.setHint("למשל 12345678");
         apiIdField.setInputType(InputType.TYPE_CLASS_NUMBER);
         apiIdField.setSingleLine(true);
+        apiIdField.setContentDescription("api_id");
         root.addView(apiIdField);
 
+        TextView apiHashLabel = new TextView(context);
+        apiHashLabel.setText("api_hash (32 תווים)");
+        apiHashLabel.setTextSize(13);
+        apiHashLabel.setTypeface(AndroidUtilities.bold());
+        apiHashLabel.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        apiHashLabel.setPadding(0, AndroidUtilities.dp(12), 0, 0);
+        root.addView(apiHashLabel);
+
         EditText apiHashField = new EditText(context);
-        apiHashField.setHint("api_hash (32 תווים)");
+        apiHashField.setId(View.generateViewId());
+        apiHashLabel.setLabelFor(apiHashField.getId());
+        apiHashField.setHint("32 אותיות ומספרים");
         apiHashField.setInputType(InputType.TYPE_CLASS_TEXT);
         apiHashField.setSingleLine(true);
+        apiHashField.setContentDescription("api_hash");
         root.addView(apiHashField);
 
+        for (EditText field : new EditText[]{apiIdField, apiHashField}) {
+            field.setTextSize(15);
+            field.setTypeface(Typeface.MONOSPACE);
+            field.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+            field.setHintTextColor(getThemedColor(Theme.key_dialogTextHint));
+            field.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated)));
+            // Latin/digit values read left-to-right even inside the RTL dialog.
+            field.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            field.setTextDirection(View.TEXT_DIRECTION_LTR);
+            field.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+            field.setMinHeight(AndroidUtilities.dp(48));
+        }
+
         TextView error = new TextView(context);
-        error.setTextColor(0xFFD32F2F);
+        error.setTextColor(getThemedColor(Theme.key_text_RedRegular));
         error.setTextSize(14);
+        error.setPadding(0, AndroidUtilities.dp(8), 0, 0);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(error);
 
         android.widget.Button primary = new android.widget.Button(context);
-        root.addView(primary);
         android.widget.Button secondary = new android.widget.Button(context);
-        root.addView(secondary);
         android.widget.Button tertiary = new android.widget.Button(context);
-        root.addView(tertiary);
+        // Always-available exit: the wizard must never trap the user.
+        android.widget.Button close = new android.widget.Button(context);
+        close.setText("סגור — אמשיך אחר כך");
+        for (android.widget.Button button : new android.widget.Button[]{primary, secondary, tertiary, close}) {
+            button.setAllCaps(false);
+            button.setTextSize(15);
+            button.setMinHeight(AndroidUtilities.dp(48));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.topMargin = AndroidUtilities.dp(8);
+            root.addView(button, params);
+        }
+        // Primary action is filled with the theme accent; the rest are quiet.
+        primary.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(8),
+                getThemedColor(Theme.key_featuredStickers_addButton)));
+        primary.setTextColor(0xFFFFFFFF);
+        primary.setTypeface(AndroidUtilities.bold());
+        for (android.widget.Button button : new android.widget.Button[]{secondary, tertiary, close}) {
+            button.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8),
+                    0, getThemedColor(Theme.key_dialogButtonSelector)));
+            button.setTextColor(getThemedColor(Theme.key_dialogButton));
+        }
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context, getResourceProvider());
         builder.setTitle("הגדרת MeowGram");
         builder.setView(scroll);
         AlertDialog dialog = builder.create();
-        dialog.setCancelable(false);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
+        close.setOnClickListener(v -> dialog.dismiss());
 
         final int[] step = {0};
         Runnable[] render = new Runnable[1];
         render[0] = () -> {
             error.setText("");
+            stepView.setText("שלב " + (step[0] + 1) + " מתוך 3");
+            apiIdLabel.setVisibility(step[0] == 2 ? View.VISIBLE : View.GONE);
+            apiHashLabel.setVisibility(step[0] == 2 ? View.VISIBLE : View.GONE);
             apiIdField.setVisibility(step[0] == 2 ? View.VISIBLE : View.GONE);
             apiHashField.setVisibility(step[0] == 2 ? View.VISIBLE : View.GONE);
             if (step[0] == 0) {
@@ -1296,10 +1370,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     } catch (Exception ignored) {}
                     if (apiId <= 0) {
                         error.setText("ה־api_id חייב להיות מספר בלבד, בלי אותיות ובלי רווחים. בדוק שהעתקת את המספר הנכון מהאתר.");
+                        apiIdField.requestFocus();
                         return;
                     }
                     if (!apiHash.matches("[0-9a-f]{32}")) {
                         error.setText("ה־api_hash חייב להיות בדיוק 32 תווים של אותיות ומספרים. נראה שחסר חלק או שהועתק משהו אחר, נסה להעתיק שוב מהאתר.");
+                        apiHashField.requestFocus();
                         return;
                     }
                     BuildVars.saveApiCredentials(apiId, apiHash);
@@ -2179,6 +2255,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         private OutlineTextContainerView phoneOutlineView;
         private TextView plusTextView;
         private LinkSpanDrawable.LinksTextView subtitleView;
+        private TextView meowApiHintView;
         private View codeDividerView;
         private ImageView chevronRight;
         private int chevronRightFilterColor, chevronRightSelectorColor;
@@ -2270,6 +2347,19 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             subtitleView.setGravity(Gravity.CENTER);
             subtitleView.setLineSpacing(dp(2), 1.0f);
             addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 8, 32, 0));
+
+            // MeowGram: warn up front that a personal api key is needed, instead
+            // of surprising the user only after they enter their number.
+            if (activityMode == MODE_LOGIN && !BuildVars.hasCustomApiCredentials()) {
+                meowApiHintView = new TextView(context);
+                meowApiHintView.setText("ב־MeowGram צריך קודם מפתח אישי חינמי (כ־2 דקות, פעם אחת). לחץ כאן להתחלה.");
+                meowApiHintView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+                meowApiHintView.setGravity(Gravity.CENTER);
+                meowApiHintView.setLineSpacing(dp(2), 1.0f);
+                meowApiHintView.setPadding(dp(8), dp(8), dp(8), dp(8));
+                meowApiHintView.setOnClickListener(v -> showApiCredentialsDialog());
+                addView(meowApiHintView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 4, 32, 0));
+            }
 
             countryButton = new TextViewSwitcher(context);
             countryButton.setFactory(() -> {
@@ -2890,6 +2980,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6));
             subtitleView.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn));
+            if (meowApiHintView != null) {
+                meowApiHintView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
+            }
             for (int i = 0; i < countryButton.getChildCount(); i++) {
                 TextView textView = (TextView) countryButton.getChildAt(i);
                 textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
@@ -3437,7 +3530,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                                     bundle.putString("phoneFormated", phone);
                                     setPage(VIEW_PASSWORD, true, bundle, false);
                                 } else {
-                                    needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), error1.text);
+                                    needShowAlert("שגיאת התחברות", "לא הצלחתי להמשיך להתחברות. בדוק את החיבור לאינטרנט ונסה שוב בעוד רגע.");
                                 }
                             }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
                         } else if (error.text.contains("PHONE_NUMBER_INVALID")) {
@@ -3456,12 +3549,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("CodeExpired", R.string.CodeExpired));
                         } else if (error.text.startsWith("FLOOD_WAIT")) {
                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+                        } else if (error.text.contains("API_ID") || error.text.contains("API_HASH")) {
+                            needShowAlert("שגיאת התחברות", "נראה שהמפתח האישי לא תקין. בדוק שה־api_id וה־api_hash שהזנת זהים בדיוק למה שמופיע באתר טלגרם, בלי רווחים מיותרים.");
+                        } else if (error.text.contains("NETWORK") || error.text.contains("TIMEOUT") || error.code < 0) {
+                            needShowAlert("שגיאת התחברות", "יש בעיית חיבור. בדוק את האינטרנט ונסה שוב בעוד רגע.");
                         } else {
-                            String hint = error.text.contains("API_ID") ? "\n\nנראה שהמפתח לא תקין. בדוק את ה־api_id וה־api_hash שהזנת." : "";
-                            needShowAlert("שגיאת התחברות", "השרת דחה את בקשת הקוד.\nקוד שגיאה: " + error.code + "\n" + error.text + hint);
+                            // Never show raw server text to the user.
+                            needShowAlert("שגיאת התחברות", "השרת דחה את בקשת הקוד. בדוק שהמספר נכון ונסה שוב בעוד רגע. אם זה חוזר, בדוק גם את המפתח האישי שהזנת.");
                         }
                     } else {
-                        needShowAlert("שגיאת התחברות", "השרת דחה את בקשת הקוד.\nקוד שגיאה: " + error.code);
+                        needShowAlert("שגיאת התחברות", "השרת דחה את בקשת הקוד. בדוק את החיבור לאינטרנט ונסה שוב בעוד רגע.");
                     }
                 }
                 if (!isRequestingFirebaseSms) {

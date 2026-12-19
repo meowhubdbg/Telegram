@@ -664,6 +664,28 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         });
         showShowAllButton(false, false);
 
+        // MeowGram: the pin shows the exact place, but an offset location is
+        // sent when fake-location is on — say so on the send/live screens.
+        if (org.telegram.messenger.MeowSettings.fakeLocation()
+                && (locationType == LOCATION_TYPE_SEND || locationType == LOCATION_TYPE_SEND_WITH_LIVE
+                || locationType == LOCATION_TYPE_LIVE)) {
+            int radius = org.telegram.messenger.MeowSettings.fakeLocationRadius();
+            String radiusText = radius >= 1000
+                    ? (radius / 1000) + " ק״מ" : radius + " מ׳";
+            TextView meowFakeBadge = new TextView(context);
+            meowFakeBadge.setText("מיקום משוער (±" + radiusText + ")");
+            meowFakeBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            meowFakeBadge.setTypeface(AndroidUtilities.bold());
+            meowFakeBadge.setGravity(Gravity.CENTER);
+            meowFakeBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+            meowFakeBadge.setBackground(Theme.createRoundRectDrawable(dp(16),
+                    getThemedColor(Theme.key_dialogBackground)));
+            ThemeBind.textColor(meowFakeBadge, Theme.key_dialogTextBlack, getResourceProvider());
+            meowFakeBadge.setContentDescription("יישלח מיקום משוער, בהסטה של עד " + radiusText);
+            mapTopButtons.addView(meowFakeBadge, LayoutHelper.createFrame(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+        }
+
         proximityButton = new ImageView(context);
         setMapButtonGlass(proximityButton);
         ThemeBind.colorFilter(proximityButton, Theme.key_location_actionIcon, getResourceProvider(), PorterDuff.Mode.MULTIPLY);
@@ -1862,9 +1884,14 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                     req.media.stopped = false;
                     req.media.geo_point = new TLRPC.TL_inputGeoPoint();
                     Location lastKnownLocation = LocationController.getInstance(currentAccount).getLastKnownLocation();
-                    req.media.geo_point.lat = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLatitude());
-                    req.media.geo_point._long = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLongitude());
+                    // MeowGram P2: extending live location must stay offset.
+                    double[] meowCoords = org.telegram.messenger.MeowPrivacy.maybeOffset(lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude());
+                    req.media.geo_point.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+                    req.media.geo_point._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
                     req.media.geo_point.accuracy_radius = (int) lastKnownLocation.getAccuracy();
+                    if (org.telegram.messenger.MeowSettings.fakeLocation()) {
+                        req.media.geo_point.accuracy_radius = Math.max(req.media.geo_point.accuracy_radius, org.telegram.messenger.MeowSettings.fakeLocationRadius());
+                    }
                     if (req.media.geo_point.accuracy_radius != 0) {
                         req.media.geo_point.flags |= 1;
                     }

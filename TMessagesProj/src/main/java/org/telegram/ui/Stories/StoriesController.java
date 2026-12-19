@@ -3776,6 +3776,12 @@ public class StoriesController {
             if (seenStories.contains(storyId)) return false;
             seenStories.add(storyId);
             saveCache();
+            // MeowGram P6: profile/pinned stories must respect story ghost too.
+            if (org.telegram.messenger.MeowSettings.storyGhost()
+                    || org.telegram.messenger.MeowSettings.storyReplyGhost()) {
+                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.storiesReadUpdated);
+                return true;
+            }
             TL_stories.TL_stories_incrementStoryViews req = new TL_stories.TL_stories_incrementStoryViews();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             req.id.add(storyId);

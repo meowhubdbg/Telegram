@@ -397,8 +397,11 @@ public class LocationController extends BaseController implements NotificationCe
                     req.media.proximity_notification_radius = info.proximityMeters;
                     req.media.flags |= 8;
                 }
-                req.media.heading = getHeading(lastKnownLocation);
-                req.media.flags |= 4;
+                // MeowGram P27: a real heading helps triangulate the offset track.
+                if (!MeowSettings.fakeLocation()) {
+                    req.media.heading = getHeading(lastKnownLocation);
+                    req.media.flags |= 4;
+                }
                 final int[] reqId = new int[1];
                 reqId[0] = getConnectionsManager().sendRequest(req, (response, error) -> {
                     if (error != null) {
@@ -939,6 +942,14 @@ public class LocationController extends BaseController implements NotificationCe
         if (DialogObject.isEncryptedDialog(dialogId)) {
             return;
         }
+        // MeowGram P5: live-location viewed ack goes through the central gate.
+        if (getMessagesController().meowGateReadRequest(dialogId, () -> markLiveLoactionsAsReadServer(dialogId))) {
+            return;
+        }
+        markLiveLoactionsAsReadServer(dialogId);
+    }
+
+    private void markLiveLoactionsAsReadServer(long dialogId) {
         ArrayList<TLRPC.Message> messages = locationsCache.get(dialogId);
         if (messages == null || messages.isEmpty()) {
             return;
@@ -1333,7 +1344,9 @@ public class LocationController extends BaseController implements NotificationCe
                     if (type == TYPE_BIZ) {
                         name = displayName = null;
                     } else {
-                        name = displayName = String.format(Locale.US, "Unknown address (%f,%f)", location.getLatitude(), location.getLongitude());
+                        // MeowGram P27: do not embed exact coordinates in the label.
+                        name = displayName = MeowSettings.fakeLocation() ? "Unknown address"
+                                : String.format(Locale.US, "Unknown address (%f,%f)", location.getLatitude(), location.getLongitude());
                     }
                     city = null;
                     street = null;
@@ -1341,8 +1354,10 @@ public class LocationController extends BaseController implements NotificationCe
                 if (!TextUtils.isEmpty(city)) {
                     cityLocation = new TLRPC.TL_messageMediaVenue();
                     cityLocation.geo = new TLRPC.TL_geoPoint();
-                    cityLocation.geo.lat = location.getLatitude();
-                    cityLocation.geo._long = location.getLongitude();
+                    // MeowGram P27: story city/street venue must not carry exact GPS.
+                    double[] meowCityCoords = MeowPrivacy.maybeOffset(location.getLatitude(), location.getLongitude());
+                    cityLocation.geo.lat = meowCityCoords[0];
+                    cityLocation.geo._long = meowCityCoords[1];
                     cityLocation.query_id = -1;
                     cityLocation.title = city;
                     cityLocation.icon = onlyCountry ? "country" : "city";
@@ -1365,8 +1380,9 @@ public class LocationController extends BaseController implements NotificationCe
                 if (!TextUtils.isEmpty(street)) {
                     streetLocation = new TLRPC.TL_messageMediaVenue();
                     streetLocation.geo = new TLRPC.TL_geoPoint();
-                    streetLocation.geo.lat = location.getLatitude();
-                    streetLocation.geo._long = location.getLongitude();
+                    double[] meowStreetCoords = MeowPrivacy.maybeOffset(location.getLatitude(), location.getLongitude());
+                    streetLocation.geo.lat = meowStreetCoords[0];
+                    streetLocation.geo._long = meowStreetCoords[1];
                     streetLocation.query_id = -1;
                     streetLocation.title = street;
                     streetLocation.icon = "pin";
@@ -1392,8 +1408,9 @@ public class LocationController extends BaseController implements NotificationCe
                     if (ocean != null) {
                         cityLocation = new TLRPC.TL_messageMediaVenue();
                         cityLocation.geo = new TLRPC.TL_geoPoint();
-                        cityLocation.geo.lat = location.getLatitude();
-                        cityLocation.geo._long = location.getLongitude();
+                        double[] meowCityCoords = MeowPrivacy.maybeOffset(location.getLatitude(), location.getLongitude());
+                        cityLocation.geo.lat = meowCityCoords[0];
+                        cityLocation.geo._long = meowCityCoords[1];
                         cityLocation.query_id = -1;
                         cityLocation.title = ocean;
                         cityLocation.icon = "pin";

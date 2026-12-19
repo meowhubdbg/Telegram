@@ -5536,7 +5536,8 @@ public class MessagesStorage extends BaseController {
     }
 
     public void emptyMessagesMedia(long dialogId, ArrayList<Integer> mids) {
-        if (MeowSettings.ignoreViewOnce()) {
+        if (MeowSettings.ignoreViewOnce()
+                || (MeowSettings.ignoreSelfDestruct() && DialogObject.isEncryptedDialog(dialogId))) {
             return;
         }
         storageQueue.postRunnable(() -> {
@@ -6621,21 +6622,16 @@ public class MessagesStorage extends BaseController {
     }
 
     public void getNewTask(LongSparseArray<ArrayList<Integer>> oldTask, LongSparseArray<ArrayList<Integer>> oldTaskMedia) {
-        // MeowGram: ignore secret-chat self-destruct timers; drop every pending delete task.
-        if (MeowSettings.ignoreSelfDestruct()) {
-            storageQueue.postRunnable(() -> {
-                try {
-                    database.executeFast("DELETE FROM enc_tasks_v4").stepThis().dispose();
-                } catch (Exception e) {
-                    checkSQLException(e);
-                }
-                getMessagesController().processLoadedDeleteTask(0, null, null);
-            });
-            return;
-        }
         storageQueue.postRunnable(() -> {
             SQLiteCursor cursor = null;
             try {
+                // MeowGram P4: ignore-self-destruct drops ONLY secret-chat
+                // timers (encrypted dialog ids carry the 0x4000... bit).
+                // Disappearing-message (ttl_period) and view-once tasks in
+                // normal chats/groups must survive.
+                if (MeowSettings.ignoreSelfDestruct()) {
+                    database.executeFast("DELETE FROM enc_tasks_v4 WHERE uid >= 4611686018427387904 AND uid <= 4611686022722355199").stepThis().dispose();
+                }
                 if (oldTask != null) {
                     for (int a = 0, N = oldTask.size(); a < N; a++) {
                         database.executeFast(String.format(Locale.US, "DELETE FROM enc_tasks_v4 WHERE mid IN(%s) AND uid = %d AND media = 0", TextUtils.join(",", oldTask.valueAt(a)), oldTask.keyAt(a))).stepThis().dispose();
@@ -6806,7 +6802,8 @@ public class MessagesStorage extends BaseController {
     }
 
     public void createTaskForMid(long dialogId, int messageId, int time, int readTime, int ttl, boolean inner) {
-        if (MeowSettings.ignoreViewOnce()) {
+        if (MeowSettings.ignoreViewOnce()
+                || (MeowSettings.ignoreSelfDestruct() && DialogObject.isEncryptedDialog(dialogId))) {
             return;
         }
         storageQueue.postRunnable(() -> {
@@ -6854,6 +6851,10 @@ public class MessagesStorage extends BaseController {
     }
 
     private void createTaskForSecretMedia(long dialogId, SparseArray<ArrayList<Integer>> messages) {
+        if (MeowSettings.ignoreViewOnce()
+                || (MeowSettings.ignoreSelfDestruct() && DialogObject.isEncryptedDialog(dialogId))) {
+            return;
+        }
         SQLiteCursor cursor = null;
         SQLitePreparedStatement state = null;
         try {
@@ -6907,7 +6908,10 @@ public class MessagesStorage extends BaseController {
     }
 
     public void createTaskForSecretChat(int chatId, int time, int readTime, int isOut, ArrayList<Long> random_ids) {
-        if (MeowSettings.ignoreViewOnce()) {
+        // MeowGram P4: this is the self-destruct timer, gated by its own
+        // toggle (not ignore-view-once). Returning early also preserves the
+        // ttl column, so turning the toggle off restores normal behaviour.
+        if (MeowSettings.ignoreSelfDestruct()) {
             return;
         }
         storageQueue.postRunnable(() -> {
@@ -15410,6 +15414,146 @@ public class MessagesStorage extends BaseController {
         }
     }
 
+
+    // ---- MeowGram anti-delete (P14/P15) ----
+
+    /**
+     * Resolve server-deleted message ids to their real dialogs from the DB,
+     * record them as deleted (keeping the messages), skip own outgoing
+     * messages, and fix unread/mention counters. dialogId 0 means a
+     * non-channel delete update whose dialog is unknown; channel rows are
+     * excluded then, so a colliding channel mid is never mis-marked.
+     * The callback receives dialogId -> deleted ids (storage thread).
+     */
+    public void meowRecordServerDeleted(long dialogId, ArrayList<Integer> ids,
+                                        Utilities.Callback<LongSparseArray<ArrayList<Integer>>> callback) {
+        if (ids == null || ids.isEmpty()) {
+            if (callback != null) callback.run(new LongSparseArray<>());
+            return;
+        }
+        ArrayList<Integer> idsCopy = new ArrayList<>(ids);
+        storageQueue.postRunnable(() -> {
+            LongSparseArray<ArrayList<Integer>> result = new LongSparseArray<>();
+            SQLiteCursor cursor = null;
+            try {
+                String where = dialogId != 0
+                        ? String.format(Locale.US, "mid IN(%s) AND uid = %d", TextUtils.join(",", idsCopy), dialogId)
+                        : String.format(Locale.US, "mid IN(%s) AND is_channel = 0", TextUtils.join(",", idsCopy));
+                cursor = database.queryFinalized(
+                        "SELECT mid, uid, out, read_state, mention FROM messages_v2 WHERE " + where);
+                ArrayList<long[]> rows = new ArrayList<>();
+                HashSet<Integer> found = new HashSet<>();
+                while (cursor.next()) {
+                    rows.add(new long[]{cursor.intValue(0), cursor.longValue(1),
+                            cursor.intValue(2), cursor.intValue(3), cursor.intValue(4)});
+                    found.add(cursor.intValue(0));
+                }
+                cursor.dispose();
+                cursor = null;
+                result = meowApplyDeletedRows(rows);
+                if (dialogId != 0) {
+                    // Known dialog but message not in DB yet: still record the
+                    // marker so it shows if the message is present in memory.
+                    for (Integer id : idsCopy) {
+                        if (id != null && id != 0 && !found.contains(id)) {
+                            MeowHistory.recordDeleted(currentAccount, dialogId, id);
+                            ArrayList<Integer> arr = result.get(dialogId);
+                            if (arr == null) {
+                                arr = new ArrayList<>();
+                                result.put(dialogId, arr);
+                            }
+                            if (!arr.contains(id)) arr.add(id);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (cursor != null) cursor.dispose();
+            }
+            if (callback != null) callback.run(result);
+        });
+    }
+
+    /** Channel history-clear (available_min_id): mark everything up to maxMid. */
+    public void meowRecordServerDeletedUpTo(long dialogId, int maxMid,
+                                            Utilities.Callback<LongSparseArray<ArrayList<Integer>>> callback) {
+        storageQueue.postRunnable(() -> {
+            LongSparseArray<ArrayList<Integer>> result = new LongSparseArray<>();
+            SQLiteCursor cursor = null;
+            try {
+                cursor = database.queryFinalized(String.format(Locale.US,
+                        "SELECT mid, uid, out, read_state, mention FROM messages_v2 WHERE uid = %d AND mid > 0 AND mid <= %d ORDER BY mid DESC LIMIT 5000",
+                        dialogId, maxMid));
+                ArrayList<long[]> rows = new ArrayList<>();
+                while (cursor.next()) {
+                    rows.add(new long[]{cursor.intValue(0), cursor.longValue(1),
+                            cursor.intValue(2), cursor.intValue(3), cursor.intValue(4)});
+                }
+                cursor.dispose();
+                cursor = null;
+                result = meowApplyDeletedRows(rows);
+            } catch (Exception e) {
+                checkSQLException(e);
+            } finally {
+                if (cursor != null) cursor.dispose();
+            }
+            if (callback != null) callback.run(result);
+        });
+    }
+
+    // Rows are {mid, dialogId, out, read_state, mention}; storage thread only.
+    private LongSparseArray<ArrayList<Integer>> meowApplyDeletedRows(ArrayList<long[]> rows) {
+        LongSparseArray<ArrayList<Integer>> result = new LongSparseArray<>();
+        LongSparseArray<int[]> counters = new LongSparseArray<>();
+        for (long[] row : rows) {
+            int mid = (int) row[0];
+            long dialogId = row[1];
+            if (mid == 0 || dialogId == 0 || row[2] != 0) {
+                continue; // skip own outgoing deletions (P15)
+            }
+            boolean already = MeowHistory.isDeleted(currentAccount, dialogId, mid);
+            MeowHistory.recordDeleted(currentAccount, dialogId, mid);
+            ArrayList<Integer> arr = result.get(dialogId);
+            if (arr == null) {
+                arr = new ArrayList<>();
+                result.put(dialogId, arr);
+            }
+            if (!arr.contains(mid)) arr.add(mid);
+            if (!already && (row[3] & 1) == 0) {
+                int[] counter = counters.get(dialogId);
+                if (counter == null) {
+                    counter = new int[2];
+                    counters.put(dialogId, counter);
+                }
+                counter[0]++;
+                if (row[4] != 0 && (row[3] & 2) == 0) {
+                    counter[1]++;
+                }
+            }
+        }
+        try {
+            for (int a = 0, N = result.size(); a < N; a++) {
+                long dialogId = result.keyAt(a);
+                ArrayList<Integer> mids = result.valueAt(a);
+                database.executeFast(String.format(Locale.US,
+                        "UPDATE messages_v2 SET read_state = read_state | 1 WHERE uid = %d AND mid IN(%s)",
+                        dialogId, TextUtils.join(",", mids))).stepThis().dispose();
+                int[] counter = counters.get(dialogId);
+                if (counter != null && (counter[0] > 0 || counter[1] > 0)) {
+                    database.executeFast(String.format(Locale.US,
+                            "UPDATE dialogs SET unread_count = MAX(unread_count - %d, 0), unread_count_i = MAX(unread_count_i - %d, 0) WHERE did = %d",
+                            counter[0], counter[1], dialogId)).stepThis().dispose();
+                }
+                updateDialogsWithDeletedMessagesInternal(dialogId,
+                        DialogObject.isChatDialog(dialogId) ? -dialogId : 0, mids, null);
+            }
+        } catch (Exception e) {
+            checkSQLException(e);
+        }
+        return result;
+    }
+
     public void markMessagesAsDeletedByRandoms(ArrayList<Long> messages) {
         if (messages.isEmpty()) {
             return;
@@ -15431,7 +15575,38 @@ public class MessagesStorage extends BaseController {
                 }
                 cursor.dispose();
                 cursor = null;
-                if (!dialogs.isEmpty()) {
+                if (!dialogs.isEmpty() && MeowHistory.enabled()) {
+                    // MeowGram P15: secret-chat deletions are kept + marked.
+                    for (int a = 0, N = dialogs.size(); a < N; a++) {
+                        long dialogId = dialogs.keyAt(a);
+                        ArrayList<Integer> mids = dialogs.valueAt(a);
+                        ArrayList<long[]> rows = new ArrayList<>();
+                        SQLiteCursor cursor2 = null;
+                        try {
+                            cursor2 = database.queryFinalized(String.format(Locale.US,
+                                    "SELECT mid, uid, out, read_state, mention FROM messages_v2 WHERE uid = %d AND mid IN(%s)",
+                                    dialogId, TextUtils.join(",", mids)));
+                            while (cursor2.next()) {
+                                rows.add(new long[]{cursor2.intValue(0), cursor2.longValue(1),
+                                        cursor2.intValue(2), cursor2.intValue(3), cursor2.intValue(4)});
+                            }
+                        } catch (Exception e) {
+                            checkSQLException(e);
+                        } finally {
+                            if (cursor2 != null) cursor2.dispose();
+                        }
+                        if (rows.isEmpty()) {
+                            for (Integer mid : mids) {
+                                MeowHistory.recordDeleted(currentAccount, dialogId, mid);
+                            }
+                            LongSparseArray<ArrayList<Integer>> map = new LongSparseArray<>();
+                            map.put(dialogId, mids);
+                            getMessagesController().meowRefreshDeletedMessages(map);
+                        } else {
+                            getMessagesController().meowRefreshDeletedMessages(meowApplyDeletedRows(rows));
+                        }
+                    }
+                } else if (!dialogs.isEmpty()) {
                     for (int a = 0, N = dialogs.size(); a < N; a++) {
                         long dialogId = dialogs.keyAt(a);
                         ArrayList<Integer> mids = dialogs.valueAt(a);

@@ -999,8 +999,16 @@ public class NotificationsController extends BaseController implements Notificat
         });
     }
 
+    // MeowGram chat lock: locked chats show no name, text, avatar or reply
+    // action in notifications (summary, per-dialog and in-app popup).
+    private boolean meowIsLockedDialog(long dialogId) {
+        return MeowSettings.chatLockEnabled()
+                && MeowSettings.isLockedDialog(currentAccount, dialogId);
+    }
+
     private int addToPopupMessages(ArrayList<MessageObject> popupArrayAdd, MessageObject messageObject, long dialogId, boolean isChannel, SharedPreferences preferences) {
         if (messageObject.isStoryReactionPush) return 0;
+        if (meowIsLockedDialog(dialogId)) return 0;
         int popup = 0;
         if (!DialogObject.isEncryptedDialog(dialogId)) {
             if (preferences.getBoolean("custom_" + dialogId, false)) {
@@ -2443,9 +2451,9 @@ public class NotificationsController extends BaseController implements Notificat
                             if (video) break;
                         }
                         return LocaleController.formatString(R.string.AttachPaidMedia, count == 1 ? LocaleController.getString(video ? R.string.AttachVideo : R.string.AttachPhoto) : LocaleController.formatPluralString(video ? "Media" : "Photos", count));
-                    } else if (messageObject.isVoiceOnce()) {
+                    } else if (messageObject.isVoiceOnceRaw()) {
                         return LocaleController.getString(R.string.AttachOnceAudio);
-                    } else if (messageObject.isRoundOnce()) {
+                    } else if (messageObject.isRoundOnceRaw()) {
                         return LocaleController.getString(R.string.AttachOnceRound);
                     } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaPhoto) {
                         if (Build.VERSION.SDK_INT >= 19 && !TextUtils.isEmpty(messageObject.messageOwner.message)) {
@@ -4329,6 +4337,7 @@ public class NotificationsController extends BaseController implements Notificat
                 chatName = UserObject.getUserName(user);
             }
             boolean passcode = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter;
+            final boolean meowLocked = meowIsLockedDialog(dialog_id);
             final boolean allowSummary = !"samsung".equalsIgnoreCase(Build.MANUFACTURER);
             if (DialogObject.isEncryptedDialog(dialog_id) || allowSummary && pushDialogs.size() > 1 || passcode) {
                 if (passcode) {
@@ -4346,6 +4355,12 @@ public class NotificationsController extends BaseController implements Notificat
             }
             if (lastMessageObject != null && (lastMessageObject.isReactionPush || lastMessageObject.isStoryReactionPush) && !preferences.getBoolean("EnableReactionsPreview", true)) {
                 name = LocaleController.getString(R.string.NotificationHiddenName);
+            }
+            if (meowLocked) {
+                if (pushDialogs.size() == 1) {
+                    name = "צ׳אט נעול";
+                }
+                replace = false;
             }
 
             String detailText;
@@ -4393,6 +4408,9 @@ public class NotificationsController extends BaseController implements Notificat
                         }
                     }
                 }
+                if (meowLocked) {
+                    message = lastMessage = "הודעה חדשה";
+                }
                 mBuilder.setContentText(message);
                 if (!allowSummary) {
                     detailText = message;
@@ -4409,6 +4427,9 @@ public class NotificationsController extends BaseController implements Notificat
                     String message = getStringForMessage(messageObject, false, text, null);
                     if (message == null || !messageObject.isStoryPush && messageObject.messageOwner.date <= dismissDate) {
                         continue;
+                    }
+                    if (meowIsLockedDialog(messageObject.getDialogId())) {
+                        message = "צ׳אט נעול: הודעה חדשה";
                     }
                     if (silent == 2) {
                         lastMessage = message;
@@ -4680,7 +4701,7 @@ public class NotificationsController extends BaseController implements Notificat
             Uri sound = null;
 
             mBuilder.setCategory(NotificationCompat.CATEGORY_MESSAGE);
-            if (chat == null && user != null && user.phone != null && user.phone.length() > 0) {
+            if (!meowLocked && chat == null && user != null && user.phone != null && user.phone.length() > 0) {
                 mBuilder.addPerson("tel:+" + user.phone);
             }
 
@@ -4699,7 +4720,9 @@ public class NotificationsController extends BaseController implements Notificat
                 FileLog.e(e);
             }
 
-            if (largeBitmap != null) {
+            if (meowLocked) {
+                // no avatar for locked chats
+            } else if (largeBitmap != null) {
                 mBuilder.setLargeIcon(largeBitmap);
             } else if (photoPath != null) {
                 BitmapDrawable img = ImageLoader.getInstance().getImageFromMemory(photoPath, null, "50_50");
@@ -4831,7 +4854,7 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
 
-            if (!hasCallback && Build.VERSION.SDK_INT < 24 && SharedConfig.passcodeHash.length() == 0 && hasMessagesToReply()) {
+            if (!meowLocked && !hasCallback && Build.VERSION.SDK_INT < 24 && SharedConfig.passcodeHash.length() == 0 && hasMessagesToReply()) {
                 Intent replyIntent = new Intent(ApplicationLoader.applicationContext, PopupReplyReceiver.class);
                 replyIntent.putExtra("currentAccount", currentAccount);
                 if (Build.VERSION.SDK_INT <= 19) {
@@ -4840,7 +4863,7 @@ public class NotificationsController extends BaseController implements Notificat
                     mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
                 }
             }
-            showExtraNotifications(mBuilder, detailText, dialog_id, topicId, chatName, vibrationPattern, ledColor, sound, configImportance, isDefault, isInApp, notifyDisabled, chatType);
+            showExtraNotifications(mBuilder, detailText, dialog_id, topicId, meowLocked ? "צ׳אט נעול" : chatName, vibrationPattern, ledColor, sound, configImportance, isDefault, isInApp, notifyDisabled, chatType);
             scheduleNotificationRepeat();
         } catch (Exception e) {
             FileLog.e(e);
@@ -5189,6 +5212,13 @@ public class NotificationsController extends BaseController implements Notificat
                 canReply = false;
             }
 
+            final boolean meowLocked = !dialogKey.story && meowIsLockedDialog(dialogId);
+            if (meowLocked) {
+                name = "צ׳אט נעול";
+                photoPath = null;
+                canReply = false;
+            }
+
             if (photoPath != null) {
                 avatarFile = getFileLoader().getPathToAttach(photoPath, true);
                 if (Build.VERSION.SDK_INT < 28) {
@@ -5355,6 +5385,11 @@ public class NotificationsController extends BaseController implements Notificat
                         continue;
                     }
                     String message = getShortStringForMessage(messageObject, senderName, preview);
+                    if (meowLocked) {
+                        message = "הודעה חדשה";
+                        senderName[0] = null;
+                        preview[0] = false;
+                    }
                     if (dialogId == UserObject.OAUTH) {
                         senderName[0] = LocaleController.getString(R.string.BotAuthNotificationTitle);
                     } else if (dialogId == UserObject.VERIFY && messageObject.getForwardedFromId() != null) {
@@ -5458,7 +5493,7 @@ public class NotificationsController extends BaseController implements Notificat
                     if (!DialogObject.isEncryptedDialog(dialogId)) {
                         boolean setPhoto = false;
                         if (preview[0] && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !((ActivityManager) ApplicationLoader.applicationContext.getSystemService(Context.ACTIVITY_SERVICE)).isLowRamDevice()) {
-                            if (!waitingForPasscode && !messageObject.isSecretMedia() && (messageObject.type == MessageObject.TYPE_PHOTO || messageObject.isSticker())) {
+                            if (!waitingForPasscode && !messageObject.isSecretMediaRaw() && (messageObject.type == MessageObject.TYPE_PHOTO || messageObject.isSticker())) {
                                 File attach = getFileLoader().getPathToMessage(messageObject.messageOwner);
                                 File blurredAttach;
                                 if (attach.exists() && messageObject.hasMediaSpoilers()) {
@@ -5706,6 +5741,9 @@ public class NotificationsController extends BaseController implements Notificat
             }
 
             TL_keyboard.KeyboardInlineButton copybutton = null;
+            if (meowLocked) {
+                // no copy/reply/read/inline actions for locked chats (checked below)
+            }
             TL_keyboard.TL_inlineButtonTypeCopy copyButtonType = null;
             if (lastMessageObject != null && lastMessageObject.messageOwner != null && lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
                 TLRPC.TL_replyInlineMarkup reply_markup = (TLRPC.TL_replyInlineMarkup) lastMessageObject.messageOwner.reply_markup;
@@ -5721,7 +5759,7 @@ public class NotificationsController extends BaseController implements Notificat
                     if (copybutton != null) break;
                 }
             }
-            if (copybutton != null) {
+            if (!meowLocked && copybutton != null) {
                 Intent copyIntent = new Intent(ApplicationLoader.applicationContext, CopyCodeReceiver.class);
                 copyIntent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
                 copyIntent.setAction("org.telegram.messenger.ACTION_COPY_CODE");
@@ -5732,7 +5770,7 @@ public class NotificationsController extends BaseController implements Notificat
                         .build();
                 builder.addAction(copyAction);
             }
-            if (dialogKey.dialogId != UserObject.VERIFY && dialogKey.dialogId != UserObject.OAUTH) {
+            if (!meowLocked && dialogKey.dialogId != UserObject.VERIFY && dialogKey.dialogId != UserObject.OAUTH) {
                 if (wearReplyAction != null) {
                     builder.addAction(wearReplyAction);
                 }
@@ -5750,7 +5788,7 @@ public class NotificationsController extends BaseController implements Notificat
                 builder.setLargeIcon(avatarBitmap);
             }
 
-            if (!AndroidUtilities.needShowPasscode(false) && !SharedConfig.isWaitingForPasscodeEnter) {
+            if (!meowLocked && !AndroidUtilities.needShowPasscode(false) && !SharedConfig.isWaitingForPasscodeEnter) {
                 if (rows != null) {
                     for (int r = 0, rc = rows.size(); r < rc; r++) {
                         TL_keyboard.KeyboardInlineButtonRow row = rows.get(r);
@@ -5772,7 +5810,7 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
 
-            if (chat == null && user != null && user.phone != null && user.phone.length() > 0) {
+            if (!meowLocked && chat == null && user != null && user.phone != null && user.phone.length() > 0) {
                 builder.addPerson("tel:+" + user.phone);
             }
 
@@ -5820,7 +5858,8 @@ public class NotificationsController extends BaseController implements Notificat
         for (int a = 0, size = holders.size(); a < size; a++) {
             NotificationHolder holder = holders.get(a);
             ids.clear();
-            if (Build.VERSION.SDK_INT >= 29 && !DialogObject.isEncryptedDialog(holder.dialogId)) {
+            if (Build.VERSION.SDK_INT >= 29 && !DialogObject.isEncryptedDialog(holder.dialogId)
+                    && !meowIsLockedDialog(holder.dialogId)) {
                 String shortcutId = createNotificationShortcut(holder.notification, holder.dialogId, holder.name, holder.user, holder.chat, personCache.get(holder.dialogId), !holder.story);
                 if (shortcutId != null) {
                     ids.add(shortcutId);

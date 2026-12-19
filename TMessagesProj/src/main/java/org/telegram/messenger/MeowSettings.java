@@ -2,10 +2,17 @@ package org.telegram.messenger;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.util.Base64;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Calendar;
+import java.util.Map;
+
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 /**
  * MeowGram feature settings (shared contract between the settings screen and
@@ -53,6 +60,7 @@ public class MeowSettings {
     public static final String KEY_HIDE_STORIES_ROW = "hide_stories_row";
     public static final String KEY_HIDE_FORWARDED_LABEL = "hide_forwarded_label";
     public static final String KEY_HIDE_SENDER_NAME = "hide_sender_name";
+    public static final String KEY_ANTI_DELETE = "anti_delete";
     private static final String KEY_FAKE_LOCATION_RADIUS = "fake_location_radius";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
     private static final String KEY_LAST_SAVE_AS_URI = "last_save_as_uri";
@@ -60,7 +68,12 @@ public class MeowSettings {
     private static final String PREFS_NAME = "meow_settings";
     private static final String KEY_FAKE_FROM_HOUR = "fake_from_hour";
     private static final String KEY_FAKE_TO_HOUR = "fake_to_hour";
-    private static final String KEY_EMERGENCY_CODE_HASH = "emergency_code_sha256";
+    private static final String KEY_EMERGENCY_CODE_HASH = "emergency_code_sha256"; // legacy, migrated on first successful check
+    private static final String KEY_EMERGENCY_CODE_PBKDF2 = "emergency_code_pbkdf2";
+    private static final String KEY_DIALOG_KEYS_MIGRATED = "meow_dialog_keys_migrated_v2";
+    public static final int EMERGENCY_CODE_MIN_LENGTH = 6;
+    private static final int EMERGENCY_PBKDF2_ITERATIONS = 120000;
+    private static volatile boolean dialogKeysMigrationChecked;
     private static final String KEY_VOICE_EFFECT = "voice_effect";
     private static final String KEY_CALL_VOICE_EFFECT = "call_voice_effect";
     private static final String KEY_ICON_CHOICE = "icon_choice";
@@ -142,14 +155,28 @@ public class MeowSettings {
 
     /** True if this message was already auto-saved to the gallery once. */
     public static boolean wasAutoSaved(long dialogId, int messageId) {
-        return getDialogBool("autosaved:" + messageId + ":", dialogId);
+        return wasAutoSaved(UserConfig.selectedAccount, dialogId, messageId);
+    }
+
+    public static boolean wasAutoSaved(int account, long dialogId, int messageId) {
+        SharedPreferences p = prefs();
+        if (p == null) return false;
+        ensureDialogKeysMigrated(p);
+        return p.getBoolean("autosaved:" + account + ":" + messageId + ":" + dialogId, false)
+                || p.getBoolean("autosaved:" + messageId + ":" + dialogId, false);
     }
 
     public static void markAutoSaved(long dialogId, int messageId) {
+        markAutoSaved(UserConfig.selectedAccount, dialogId, messageId);
+    }
+
+    public static void markAutoSaved(int account, long dialogId, int messageId) {
         SharedPreferences p = prefs();
         if (p == null) return;
+        ensureDialogKeysMigrated(p);
         // commit (not apply) so killing the app right after opening cannot lose the flag
-        p.edit().putBoolean("autosaved:" + messageId + ":" + dialogId, true).commit();
+        p.edit().putBoolean("autosaved:" + account + ":" + messageId + ":" + dialogId, true)
+                .remove("autosaved:" + messageId + ":" + dialogId).commit();
     }
 
     public static boolean ignoreSelfDestruct() {
@@ -183,6 +210,12 @@ public class MeowSettings {
     public static boolean hideForwardedLabel() { return getBool(KEY_HIDE_FORWARDED_LABEL); }
     public static boolean hideSenderName() { return getBool(KEY_HIDE_SENDER_NAME); }
 
+    /** Anti-delete / edit-history master switch. Defaults ON (unlike the rest). */
+    public static boolean antiDelete() {
+        SharedPreferences p = prefs();
+        return p == null || p.getBoolean(KEY_ANTI_DELETE, true);
+    }
+
     public static int fakeLocationRadius() {
         SharedPreferences p = prefs();
         int v = p == null ? 500 : p.getInt(KEY_FAKE_LOCATION_RADIUS, 500);
@@ -199,6 +232,24 @@ public class MeowSettings {
         if (p == null) return "";
         String v = p.getString(KEY_SAVE_FOLDER_URI, "");
         return v == null ? "" : v;
+    }
+
+    /** Human-readable name of the chosen SAF save folder, or "" for the default. */
+    public static String saveFolderDisplayName() {
+        String uri = saveFolderUri();
+        if (uri.isEmpty()) return "";
+        try {
+            String segment = Uri.parse(uri).getLastPathSegment();
+            if (segment == null || segment.isEmpty()) return "";
+            // SAF tree ids look like "primary:Download/MeowGram" or "1234-5678:DCIM"
+            int colon = segment.indexOf(':');
+            if (colon >= 0) segment = segment.substring(colon + 1);
+            int slash = segment.lastIndexOf('/');
+            if (slash >= 0 && slash + 1 < segment.length()) segment = segment.substring(slash + 1);
+            return segment.trim();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     public static void setSaveFolderUri(String uri) {
@@ -222,100 +273,267 @@ public class MeowSettings {
         p.edit().putString(KEY_LAST_SAVE_AS_URI, uri).apply();
     }
 
-    // ---- per-dialog flags ----
+    // ---- per-dialog flags (account-scoped keys, legacy keys migrated) ----
+    //
+    // Keys look like "ghost:<account>:<dialogId>". The no-account overloads
+    // use the currently selected account; callers that run for a specific
+    // account (notifications, background controllers) should use the
+    // account overloads so the same dialogId in two accounts never collides.
 
-    private static boolean getDialogBool(String prefix, long dialogId) {
-        SharedPreferences p = prefs();
-        return p != null && p.getBoolean(prefix + dialogId, false);
+    private static String dialogKey(String prefix, int account, long dialogId) {
+        return prefix + account + ":" + dialogId;
     }
 
-    private static void setDialogBool(String prefix, long dialogId, boolean v) {
+    /**
+     * One-time migration of pre-account keys ("ghost:<dialogId>") to the
+     * account selected at first run after the update. Until an account is
+     * activated the legacy keys are left in place and still read as fallback.
+     */
+    private static void ensureDialogKeysMigrated(SharedPreferences p) {
+        if (dialogKeysMigrationChecked || p == null) return;
+        synchronized (MeowSettings.class) {
+            if (dialogKeysMigrationChecked) return;
+            try {
+                if (p.getBoolean(KEY_DIALOG_KEYS_MIGRATED, false)) {
+                    dialogKeysMigrationChecked = true;
+                    return;
+                }
+                int account = UserConfig.selectedAccount;
+                if (!UserConfig.getInstance(account).isClientActivated()) {
+                    return; // retry later, once we know whose keys these are
+                }
+                SharedPreferences.Editor editor = p.edit();
+                for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+                    String key = entry.getKey();
+                    String scoped = scopedLegacyKey(key, account);
+                    if (scoped != null && !p.contains(scoped)) {
+                        Object value = entry.getValue();
+                        if (value instanceof Boolean) editor.putBoolean(scoped, (Boolean) value);
+                        else if (value instanceof String) editor.putString(scoped, (String) value);
+                    }
+                    if (scoped != null) editor.remove(key);
+                }
+                editor.putBoolean(KEY_DIALOG_KEYS_MIGRATED, true).apply();
+                dialogKeysMigrationChecked = true;
+            } catch (Exception ignore) {
+                // legacy fallback reads keep working; migration retries next call
+            }
+        }
+    }
+
+    /** Scoped form of a legacy per-dialog key, or null if not a legacy key. */
+    private static String scopedLegacyKey(String key, int account) {
+        String[] prefixes = {"ghost:", "typing_hidden:", "locked:", "alias:", "autoreact_bg:", "autoreact:"};
+        for (String prefix : prefixes) {
+            if (key.startsWith(prefix)) {
+                String rest = key.substring(prefix.length());
+                if (isLong(rest)) return prefix + account + ":" + rest;
+                return null; // already scoped (contains another ':') or unrelated
+            }
+        }
+        if (key.startsWith("autosaved:")) {
+            String rest = key.substring("autosaved:".length());
+            int colon = rest.indexOf(':');
+            if (colon > 0 && isLong(rest.substring(0, colon)) && isLong(rest.substring(colon + 1))) {
+                return "autosaved:" + account + ":" + rest;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isLong(String value) {
+        if (value == null || value.isEmpty()) return false;
+        try {
+            Long.parseLong(value);
+            return true;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean getDialogBool(String prefix, int account, long dialogId) {
         SharedPreferences p = prefs();
-        if (p == null) {
-            return;
+        if (p == null) return false;
+        ensureDialogKeysMigrated(p);
+        return p.getBoolean(dialogKey(prefix, account, dialogId), false)
+                || p.getBoolean(prefix + dialogId, false);
+    }
+
+    private static void setDialogBool(String prefix, int account, long dialogId, boolean v) {
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        ensureDialogKeysMigrated(p);
+        SharedPreferences.Editor editor = p.edit().remove(prefix + dialogId);
+        if (v) editor.putBoolean(dialogKey(prefix, account, dialogId), true);
+        else editor.remove(dialogKey(prefix, account, dialogId));
+        editor.apply();
+    }
+
+    /** How many dialogs of this account have the given boolean flag on. */
+    public static int countDialogFlag(String prefix, int account) {
+        SharedPreferences p = prefs();
+        if (p == null) return 0;
+        ensureDialogKeysMigrated(p);
+        String scopedPrefix = prefix + account + ":";
+        int count = 0;
+        for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith(scopedPrefix) && Boolean.TRUE.equals(entry.getValue())) count++;
+            else if (key.startsWith(prefix) && isLong(key.substring(prefix.length()))
+                    && Boolean.TRUE.equals(entry.getValue())) count++; // not yet migrated
         }
-        if (v) {
-            p.edit().putBoolean(prefix + dialogId, true).apply();
-        } else {
-            p.edit().remove(prefix + dialogId).apply();
-        }
+        return count;
     }
 
     public static boolean isGhostDialog(long dialogId) {
-        return getDialogBool("ghost:", dialogId);
+        return isGhostDialog(UserConfig.selectedAccount, dialogId);
+    }
+
+    public static boolean isGhostDialog(int account, long dialogId) {
+        return getDialogBool("ghost:", account, dialogId);
     }
 
     public static void setGhostDialog(long dialogId, boolean v) {
-        setDialogBool("ghost:", dialogId, v);
+        setGhostDialog(UserConfig.selectedAccount, dialogId, v);
+    }
+
+    public static void setGhostDialog(int account, long dialogId, boolean v) {
+        setDialogBool("ghost:", account, dialogId, v);
     }
 
     public static boolean isTypingHiddenDialog(long dialogId) {
-        return getDialogBool("typing_hidden:", dialogId);
+        return isTypingHiddenDialog(UserConfig.selectedAccount, dialogId);
+    }
+
+    public static boolean isTypingHiddenDialog(int account, long dialogId) {
+        return getDialogBool("typing_hidden:", account, dialogId);
     }
 
     public static void setTypingHiddenDialog(long dialogId, boolean v) {
-        setDialogBool("typing_hidden:", dialogId, v);
+        setTypingHiddenDialog(UserConfig.selectedAccount, dialogId, v);
+    }
+
+    public static void setTypingHiddenDialog(int account, long dialogId, boolean v) {
+        setDialogBool("typing_hidden:", account, dialogId, v);
     }
 
     /** Auto-reaction config for a dialog: ""=off, "all"=random from all, else comma-separated emojis. */
     public static String autoReact(long dialogId) {
+        return autoReact(UserConfig.selectedAccount, dialogId);
+    }
+
+    public static String autoReact(int account, long dialogId) {
         SharedPreferences p = prefs();
         if (p == null) return "";
-        String v = p.getString("autoreact:" + dialogId, "");
+        ensureDialogKeysMigrated(p);
+        String v = p.getString(dialogKey("autoreact:", account, dialogId), null);
+        if (v == null) v = p.getString("autoreact:" + dialogId, "");
         return v == null ? "" : v;
     }
 
-    /** Auto-reaction also in background (chat not open). Default ON. */
+    /** Auto-reaction also in background (chat not open). Default ON (user-chosen in 7441). */
     public static boolean autoReactBackground(long dialogId) {
+        return autoReactBackground(UserConfig.selectedAccount, dialogId);
+    }
+
+    public static boolean autoReactBackground(int account, long dialogId) {
         SharedPreferences p = prefs();
-        return p == null || p.getBoolean("autoreact_bg:" + dialogId, true);
+        if (p == null) return true;
+        ensureDialogKeysMigrated(p);
+        String key = dialogKey("autoreact_bg:", account, dialogId);
+        if (p.contains(key)) return p.getBoolean(key, true);
+        return p.getBoolean("autoreact_bg:" + dialogId, true);
     }
 
     public static void setAutoReactBackground(long dialogId, boolean v) {
+        setAutoReactBackground(UserConfig.selectedAccount, dialogId, v);
+    }
+
+    public static void setAutoReactBackground(int account, long dialogId, boolean v) {
         SharedPreferences p = prefs();
         if (p == null) return;
-        p.edit().putBoolean("autoreact_bg:" + dialogId, v).apply();
+        ensureDialogKeysMigrated(p);
+        p.edit().putBoolean(dialogKey("autoreact_bg:", account, dialogId), v)
+                .remove("autoreact_bg:" + dialogId).apply();
     }
 
     public static void setAutoReact(long dialogId, String v) {
+        setAutoReact(UserConfig.selectedAccount, dialogId, v);
+    }
+
+    public static void setAutoReact(int account, long dialogId, String v) {
         SharedPreferences p = prefs();
         if (p == null) return;
-        if (v == null || v.isEmpty()) p.edit().remove("autoreact:" + dialogId).apply();
-        else p.edit().putString("autoreact:" + dialogId, v).apply();
+        ensureDialogKeysMigrated(p);
+        SharedPreferences.Editor editor = p.edit().remove("autoreact:" + dialogId);
+        if (v == null || v.isEmpty()) editor.remove(dialogKey("autoreact:", account, dialogId));
+        else editor.putString(dialogKey("autoreact:", account, dialogId), v);
+        editor.apply();
     }
 
     public static boolean isLockedDialog(long dialogId) {
-        return getDialogBool("locked:", dialogId);
+        return isLockedDialog(UserConfig.selectedAccount, dialogId);
+    }
+
+    public static boolean isLockedDialog(int account, long dialogId) {
+        return getDialogBool("locked:", account, dialogId);
     }
 
     public static void setLockedDialog(long dialogId, boolean v) {
-        setDialogBool("locked:", dialogId, v);
+        setLockedDialog(UserConfig.selectedAccount, dialogId, v);
+    }
+
+    public static void setLockedDialog(int account, long dialogId, boolean v) {
+        setDialogBool("locked:", account, dialogId, v);
     }
 
     // ---- local aliases ----
 
     /** Local alias for a dialog, or "" when none is set. */
     public static String alias(long dialogId) {
+        return alias(UserConfig.selectedAccount, dialogId);
+    }
+
+    public static String alias(int account, long dialogId) {
         SharedPreferences p = prefs();
-        if (p == null) {
-            return "";
-        }
-        String value = p.getString("alias:" + dialogId, "");
+        if (p == null) return "";
+        ensureDialogKeysMigrated(p);
+        String value = p.getString(dialogKey("alias:", account, dialogId), null);
+        if (value == null) value = p.getString("alias:" + dialogId, "");
         return value == null ? "" : value;
     }
 
     /** Set a local alias; an empty (or null) value deletes it. */
     public static void setAlias(long dialogId, String alias) {
+        setAlias(UserConfig.selectedAccount, dialogId, alias);
+    }
+
+    public static void setAlias(int account, long dialogId, String alias) {
         SharedPreferences p = prefs();
-        if (p == null) {
-            return;
-        }
+        if (p == null) return;
+        ensureDialogKeysMigrated(p);
         String value = alias == null ? "" : alias.trim();
-        if (value.isEmpty()) {
-            p.edit().remove("alias:" + dialogId).apply();
-        } else {
-            p.edit().putString("alias:" + dialogId, value).apply();
+        SharedPreferences.Editor editor = p.edit().remove("alias:" + dialogId);
+        if (value.isEmpty()) editor.remove(dialogKey("alias:", account, dialogId));
+        else editor.putString(dialogKey("alias:", account, dialogId), value);
+        editor.apply();
+    }
+
+    /** How many dialogs of this account have a local alias. */
+    public static int countAliases(int account) {
+        SharedPreferences p = prefs();
+        if (p == null) return 0;
+        ensureDialogKeysMigrated(p);
+        String scopedPrefix = "alias:" + account + ":";
+        int count = 0;
+        for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+            String key = entry.getKey();
+            boolean scoped = key.startsWith(scopedPrefix);
+            boolean legacy = !scoped && key.startsWith("alias:") && isLong(key.substring(6));
+            if ((scoped || legacy) && entry.getValue() instanceof String
+                    && !((String) entry.getValue()).isEmpty()) count++;
         }
+        return count;
     }
 
     // ---- fake last-seen schedule ----
@@ -367,7 +585,98 @@ public class MeowSettings {
         return hour >= from || hour < to;
     }
 
-    // ---- emergency code (SHA-256 hash only, never the code itself) ----
+    // ---- emergency code (PBKDF2-HmacSHA256 + random salt, never the code) ----
+
+    private static byte[] pbkdf2(String code, byte[] salt, int iterations) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(code.toCharArray(), salt, iterations, 256);
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static boolean storeEmergencyCodePbkdf2(SharedPreferences p, String code) {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        byte[] hash = pbkdf2(code, salt, EMERGENCY_PBKDF2_ITERATIONS);
+        if (hash == null) return false;
+        String stored = EMERGENCY_PBKDF2_ITERATIONS + ":"
+                + Base64.encodeToString(salt, Base64.NO_WRAP) + ":"
+                + Base64.encodeToString(hash, Base64.NO_WRAP);
+        p.edit().putString(KEY_EMERGENCY_CODE_PBKDF2, stored)
+                .remove(KEY_EMERGENCY_CODE_HASH).apply();
+        return true;
+    }
+
+    /**
+     * Store a new emergency code (trimmed, at least
+     * {@link #EMERGENCY_CODE_MIN_LENGTH} characters). Returns false and
+     * changes nothing when the code is too short. Use
+     * {@link #clearEmergencyCode()} to delete it.
+     */
+    public static boolean setEmergencyCode(String code) {
+        SharedPreferences p = prefs();
+        if (p == null) return false;
+        String trimmed = code == null ? "" : code.trim();
+        if (trimmed.length() < EMERGENCY_CODE_MIN_LENGTH) return false;
+        return storeEmergencyCodePbkdf2(p, trimmed);
+    }
+
+    public static void clearEmergencyCode() {
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        p.edit().remove(KEY_EMERGENCY_CODE_PBKDF2).remove(KEY_EMERGENCY_CODE_HASH).apply();
+    }
+
+    public static boolean hasEmergencyCode() {
+        SharedPreferences p = prefs();
+        if (p == null) return false;
+        String v = p.getString(KEY_EMERGENCY_CODE_PBKDF2, null);
+        if (v != null && !v.isEmpty()) return true;
+        String legacy = p.getString(KEY_EMERGENCY_CODE_HASH, null);
+        return legacy != null && !legacy.isEmpty();
+    }
+
+    /** True when the stored code still uses the old unsalted SHA-256 format. */
+    public static boolean hasLegacyEmergencyCode() {
+        SharedPreferences p = prefs();
+        if (p == null) return false;
+        String v = p.getString(KEY_EMERGENCY_CODE_PBKDF2, null);
+        if (v != null && !v.isEmpty()) return false;
+        String legacy = p.getString(KEY_EMERGENCY_CODE_HASH, null);
+        return legacy != null && !legacy.isEmpty();
+    }
+
+    public static boolean checkEmergencyCode(String code) {
+        SharedPreferences p = prefs();
+        if (p == null || code == null) return false;
+        String trimmed = code.trim();
+        if (trimmed.isEmpty()) return false;
+        String stored = p.getString(KEY_EMERGENCY_CODE_PBKDF2, null);
+        if (stored != null && !stored.isEmpty()) {
+            try {
+                String[] parts = stored.split(":");
+                if (parts.length != 3) return false;
+                int iterations = Integer.parseInt(parts[0]);
+                byte[] salt = Base64.decode(parts[1], Base64.NO_WRAP);
+                byte[] expected = Base64.decode(parts[2], Base64.NO_WRAP);
+                byte[] actual = pbkdf2(trimmed, salt, iterations);
+                return actual != null && MessageDigest.isEqual(expected, actual);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        // Legacy unsalted SHA-256: verify once, then upgrade in place.
+        String legacy = p.getString(KEY_EMERGENCY_CODE_HASH, null);
+        if (legacy == null || legacy.isEmpty()) return false;
+        String hash = sha256Hex(trimmed);
+        boolean ok = hash != null && MessageDigest.isEqual(
+                legacy.getBytes(StandardCharsets.UTF_8),
+                hash.getBytes(StandardCharsets.UTF_8));
+        if (ok) storeEmergencyCodePbkdf2(p, trimmed);
+        return ok;
+    }
 
     private static String sha256Hex(String value) {
         try {
@@ -382,49 +691,6 @@ public class MeowSettings {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    /** Store the emergency code hashed; an empty (or null) code clears it. */
-    public static void setEmergencyCode(String code) {
-        SharedPreferences p = prefs();
-        if (p == null) {
-            return;
-        }
-        if (code == null || code.isEmpty()) {
-            p.edit().remove(KEY_EMERGENCY_CODE_HASH).apply();
-            return;
-        }
-        String hash = sha256Hex(code);
-        if (hash != null) {
-            p.edit().putString(KEY_EMERGENCY_CODE_HASH, hash).apply();
-        }
-    }
-
-    public static boolean hasEmergencyCode() {
-        SharedPreferences p = prefs();
-        if (p == null) {
-            return false;
-        }
-        String hash = p.getString(KEY_EMERGENCY_CODE_HASH, null);
-        return hash != null && !hash.isEmpty();
-    }
-
-    public static boolean checkEmergencyCode(String code) {
-        SharedPreferences p = prefs();
-        if (p == null || code == null || code.isEmpty()) {
-            return false;
-        }
-        String stored = p.getString(KEY_EMERGENCY_CODE_HASH, null);
-        if (stored == null || stored.isEmpty()) {
-            return false;
-        }
-        String hash = sha256Hex(code);
-        if (hash == null) {
-            return false;
-        }
-        return MessageDigest.isEqual(
-                stored.getBytes(StandardCharsets.UTF_8),
-                hash.getBytes(StandardCharsets.UTF_8));
     }
 
     // ---- voice effect: 0=off, 1=high, 2=low, 3=robot ----

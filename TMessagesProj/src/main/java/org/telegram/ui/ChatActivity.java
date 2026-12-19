@@ -1743,7 +1743,222 @@ public class ChatActivity extends BaseFragment implements
     private final static int meow_mark_read = 9901;
     private final static int meow_repeat_send = 9902;
     private final static int meow_auto_react = 9903;
+    private final static int meow_chat_lock_request = 9904;
 
+    private org.telegram.ui.ActionBar.ActionBarMenuItem.Item meowAutoReactMenuItem;
+    private org.telegram.ui.ActionBar.ActionBarMenuItem.Item meowRepeatMenuItem;
+
+    // ---- MeowGram chat-lock gate on entry (privacy audit P8) ----
+    // DialogsActivity authenticates on list tap; this gate covers every other
+    // entry path (notification, t.me link, profile, contacts, widget, search,
+    // bubble, already-open chat after a long pause). DialogsActivity calls
+    // meowMarkChatUnlocked(account, dialogId) right after its own successful
+    // unlock so the user is not prompted twice. Tokens are keyed by
+    // account:dialogId so the same dialogId in another account stays locked.
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> meowUnlockTokens =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean meowLockUnlocked;
+    private boolean meowLockPromptShowing;
+    private long meowPausedAt;
+
+    public static void meowMarkChatUnlocked(int account, long dialogId) {
+        meowUnlockTokens.put(account + ":" + dialogId, System.currentTimeMillis() + 120_000);
+    }
+
+    private boolean meowIsLockedChat() {
+        return dialog_id != 0 && org.telegram.messenger.MeowSettings.chatLockEnabled()
+                && org.telegram.messenger.MeowSettings.isLockedDialog(currentAccount, dialog_id);
+    }
+
+    private void meowCheckChatLockGate() {
+        // Preview does not bypass the lock either.
+        if (!meowIsLockedChat()) {
+            return;
+        }
+        if (meowLockUnlocked) {
+            if (meowPausedAt == 0 || System.currentTimeMillis() - meowPausedAt < 120_000) {
+                return;
+            }
+            meowLockUnlocked = false; // long pause: lock again (P8)
+        }
+        Long tokenUntil = meowUnlockTokens.remove(currentAccount + ":" + dialog_id);
+        if (tokenUntil != null && tokenUntil > System.currentTimeMillis()) {
+            meowLockUnlocked = true;
+            return;
+        }
+        if (meowLockPromptShowing) {
+            return;
+        }
+        if (fragmentView != null) {
+            fragmentView.setVisibility(View.INVISIBLE);
+        }
+        if (actionBar != null) {
+            actionBar.setVisibility(View.INVISIBLE); // hide title/avatar too
+        }
+        Activity activity = getParentActivity();
+        if (activity == null) {
+            finishFragment();
+            return;
+        }
+        try {
+            if (activity instanceof androidx.fragment.app.FragmentActivity) {
+                int authenticators = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+                        | androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+                if (androidx.biometric.BiometricManager.from(activity).canAuthenticate(authenticators)
+                        == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+                    meowLockPromptShowing = true;
+                    androidx.biometric.BiometricPrompt prompt = new androidx.biometric.BiometricPrompt(
+                            (androidx.fragment.app.FragmentActivity) activity,
+                            androidx.core.content.ContextCompat.getMainExecutor(activity),
+                            new androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                @Override
+                                public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                                    meowLockPromptShowing = false;
+                                    finishFragment(); // cancel/failure: stay closed
+                                }
+
+                                @Override
+                                public void onAuthenticationSucceeded(
+                                        @NonNull androidx.biometric.BiometricPrompt.AuthenticationResult result) {
+                                    meowLockPromptShowing = false;
+                                    meowLockUnlocked = true;
+                                    if (fragmentView != null) {
+                                        fragmentView.setVisibility(View.VISIBLE);
+                                    }
+                                    if (actionBar != null) {
+                                        actionBar.setVisibility(View.VISIBLE);
+                                    }
+                                    if (chatMode == 0) {
+                                        getNotificationsController().setOpenedDialogId(dialog_id, getTopicId());
+                                    }
+                                    org.telegram.messenger.MeowAutoReact.setOpenedChat(
+                                            currentAccount, dialog_id, getTopicId());
+                                }
+                            });
+                    prompt.authenticate(new androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                            .setTitle("צ׳אט נעול")
+                            .setSubtitle("אמת כדי לפתוח את הצ׳אט")
+                            .setAllowedAuthenticators(authenticators)
+                            .build());
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+            meowLockPromptShowing = false;
+        }
+        try {
+            android.app.KeyguardManager keyguardManager = (android.app.KeyguardManager)
+                    activity.getSystemService(Context.KEYGUARD_SERVICE);
+            if (keyguardManager != null && keyguardManager.isDeviceSecure()) {
+                Intent intent = keyguardManager.createConfirmDeviceCredentialIntent(
+                        "צ׳אט נעול", "אמת כדי לפתוח את הצ׳אט");
+                if (intent != null) {
+                    meowLockPromptShowing = true;
+                    activity.startActivityForResult(intent, meow_chat_lock_request);
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        // No biometric and no device lock: stay closed, like DialogsActivity.
+        Toast.makeText(activity, "אין נעילת מכשיר לאימות", Toast.LENGTH_LONG).show();
+        finishFragment();
+    }
+
+    // ---- MeowGram menu labels (design 37: short, always up to date) ----
+
+    private String meowAutoReactLabel() {
+        String config = org.telegram.messenger.MeowSettings.autoReact(currentAccount, dialog_id);
+        if ("all".equals(config)) {
+            return "ריאקשן אוטומטי: הכל 🎲";
+        }
+        if (config.isEmpty()) {
+            return "ריאקשן אוטומטי";
+        }
+        String[] parts = config.split(",");
+        StringBuilder sb = new StringBuilder("ריאקשן אוטומטי: ");
+        for (int i = 0; i < Math.min(3, parts.length); i++) {
+            sb.append(parts[i].trim());
+        }
+        if (parts.length > 3) {
+            sb.append("…");
+        }
+        return sb.toString();
+    }
+
+    private void meowUpdateMenuLabels() {
+        if (meowAutoReactMenuItem != null) {
+            meowAutoReactMenuItem.setText(meowAutoReactLabel());
+        }
+        if (meowRepeatMenuItem != null) {
+            MeowRepeatRun run = meowRepeatRuns.get(currentAccount + ":" + dialog_id);
+            meowRepeatMenuItem.setText(run != null && !run.finished
+                    ? "עצור שליחה חוזרת (" + run.confirmed + "/" + run.count + ")"
+                    : "שליחה חוזרת");
+        }
+    }
+
+    /** A7/design 15: hide auto-react where reactions cannot work. */
+    private boolean meowCanAutoReact() {
+        if (currentEncryptedChat != null || org.telegram.messenger.DialogObject.isEncryptedDialog(dialog_id)) {
+            return false;
+        }
+        if (currentUser != null && currentUser.self) {
+            return false; // Saved Messages
+        }
+        if (currentChat != null && !ChatObject.isChannelAndNotMegaGroup(currentChat)
+                && !ChatObject.canUserDoAction(currentChat, ChatObject.ACTION_SEND_REACTIONS)) {
+            return false;
+        }
+        if (chatInfo != null && chatInfo.available_reactions instanceof TLRPC.TL_chatReactionsNone) {
+            return false;
+        }
+        return true;
+    }
+
+    /** R2: hide repeat-send where sending is not allowed. */
+    private boolean meowCanRepeatSend() {
+        if (chatMode != 0) {
+            return false;
+        }
+        if (currentChat != null) {
+            if (ChatObject.isChannelAndNotMegaGroup(currentChat)) {
+                return ChatObject.canPost(currentChat);
+            }
+            return ChatObject.canSendMessages(currentChat);
+        }
+        return currentUser != null && !UserObject.isDeleted(currentUser);
+    }
+
+    private static boolean meowIsEmojiGrapheme(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        boolean hasEmoji = false;
+        for (int i = 0; i < s.length();) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp == ',' || Character.isWhitespace(cp)
+                    || Character.isLetter(cp) || Character.isDigit(cp)) {
+                return false;
+            }
+            if (cp >= 0x1F000 || (cp >= 0x2600 && cp <= 0x27BF)
+                    || (cp >= 0x2B00 && cp <= 0x2BFF)
+                    || cp == 0x203C || cp == 0x2049 || cp == 0x2122 || cp == 0x2139
+                    || (cp >= 0x2194 && cp <= 0x2199) || cp == 0x21A9 || cp == 0x21AA
+                    || (cp >= 0x231A && cp <= 0x231B) || cp == 0x2328 || cp == 0x23CF
+                    || (cp >= 0x23E9 && cp <= 0x23F3) || (cp >= 0x23F8 && cp <= 0x23FA)
+                    || cp == 0x24C2 || (cp >= 0x25AA && cp <= 0x25AB) || cp == 0x25B6
+                    || cp == 0x25C0 || (cp >= 0x25FB && cp <= 0x25FE)
+                    || cp == 0x2934 || cp == 0x2935 || cp == 0x3030 || cp == 0x303D
+                    || cp == 0x3297 || cp == 0x3299) {
+                hasEmoji = true;
+            }
+        }
+        return hasEmoji;
+    }
 
     // MeowGram: automatic reaction on every new incoming message in this chat.
     private void meowShowAutoReactDialog() {
@@ -1756,7 +1971,7 @@ public class ChatActivity extends BaseFragment implements
         }
         final Context context = ctx;
         final long did = dialog_id;
-        String current = org.telegram.messenger.MeowSettings.autoReact(did);
+        final String current = org.telegram.messenger.MeowSettings.autoReact(currentAccount, did);
         final java.util.LinkedHashSet<String> selected = new java.util.LinkedHashSet<>();
         if (!current.isEmpty() && !"all".equals(current)) {
             for (String e : current.split(",")) {
@@ -1768,47 +1983,86 @@ public class ChatActivity extends BaseFragment implements
         final int textColor = getThemedColor(Theme.key_dialogTextBlack);
         final int accentColor = getThemedColor(Theme.key_windowBackgroundWhiteBlueText);
         final int selectedBg = (accentColor & 0x00FFFFFF) | 0x33000000;
+        final boolean premium = getUserConfig().isPremium();
+
+        // A3/design 15: know what this chat allows and what is premium.
+        final java.util.HashSet<String> premiumSet = new java.util.HashSet<>();
+        final java.util.HashSet<String> knownSet = new java.util.HashSet<>();
+        java.util.List<org.telegram.tgnet.TLRPC.TL_availableReaction> reactions =
+                org.telegram.messenger.MediaDataController.getInstance(currentAccount).getReactionsList();
+        if (reactions != null) {
+            for (org.telegram.tgnet.TLRPC.TL_availableReaction r : reactions) {
+                if (r != null && r.reaction != null && !r.reaction.isEmpty()) {
+                    knownSet.add(r.reaction);
+                    if (r.premium) {
+                        premiumSet.add(r.reaction);
+                    }
+                }
+            }
+        }
+        final boolean someAllowed = chatInfo != null
+                && chatInfo.available_reactions instanceof TLRPC.TL_chatReactionsSome;
 
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(20), dp(8), dp(20), dp(4));
 
         TextView hint = new TextView(context);
-        hint.setText("כל הודעה חדשה בצ׳אט הזה תקבל ריאקשן אוטומטי. בחר אימוג׳י אחד, כמה אימוג׳ים (אחד מהם אקראית), או הכל אקראי.");
+        hint.setText("כל הודעה חדשה בצ׳אט הזה תקבל ריאקשן אוטומטי. בחר אימוג׳י אחד, כמה אימוג׳ים (אחד מהם באקראי), או הכל אקראי. ״כיבוי״ ו״הכל אקראי״ חלים מיד; בחירת אימוג׳ים נשמרת בלחיצה על ״שמור״.");
         hint.setTextColor(textColor);
         hint.setTextSize(15);
         layout.addView(hint);
 
         android.widget.CheckBox backgroundBox = new android.widget.CheckBox(context);
-        backgroundBox.setText("גם ברקע, בלי להיכנס לצ׳אט");
+        backgroundBox.setText("גם ברקע, בלי להיכנס לצ׳אט (נשמר מיד)");
         backgroundBox.setTextColor(textColor);
         backgroundBox.setTextSize(16);
-        backgroundBox.setChecked(org.telegram.messenger.MeowSettings.autoReactBackground(did));
-        backgroundBox.setPadding(0, dp(10), 0, 0);
+        backgroundBox.setMinHeight(dp(48));
+        backgroundBox.setChecked(org.telegram.messenger.MeowSettings.autoReactBackground(currentAccount, did));
+        // A9: save immediately, so cancel/outside-tap never loses the change.
+        backgroundBox.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            org.telegram.messenger.MeowSettings.setAutoReactBackground(currentAccount, did, isChecked);
+            meowUpdateMenuLabels();
+        });
         layout.addView(backgroundBox);
 
         LinearLayout modeRow = new LinearLayout(context);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        modeRow.setPadding(0, dp(8), 0, dp(4));
+        modeRow.setPadding(0, dp(4), 0, dp(4));
+        // Design 35: show the current mode, real touch target + ripple.
         TextView offButton = new TextView(context);
-        offButton.setText("כיבוי");
+        offButton.setText(current.isEmpty() ? "✓ כיבוי" : "כיבוי");
         offButton.setTextColor(accentColor);
         offButton.setTextSize(16);
+        offButton.setGravity(android.view.Gravity.CENTER);
+        offButton.setMinHeight(dp(48));
         offButton.setPadding(dp(16), dp(8), dp(16), dp(8));
+        offButton.setContentDescription("כיבוי ריאקשן אוטומטי" + (current.isEmpty() ? ", המצב הנוכחי" : ""));
         TextView allButton = new TextView(context);
-        allButton.setText("הכל אקראי 🎲");
+        allButton.setText("all".equals(current) ? "✓ הכל אקראי 🎲" : "הכל אקראי 🎲");
         allButton.setTextColor(accentColor);
         allButton.setTextSize(16);
+        allButton.setGravity(android.view.Gravity.CENTER);
+        allButton.setMinHeight(dp(48));
         allButton.setPadding(dp(16), dp(8), dp(16), dp(8));
+        allButton.setContentDescription("הכל אקראי" + ("all".equals(current) ? ", המצב הנוכחי" : ""));
+        if (current.isEmpty() || "all".equals(current)) {
+            android.graphics.drawable.GradientDrawable modeBg =
+                    new android.graphics.drawable.GradientDrawable();
+            modeBg.setCornerRadius(dp(12));
+            modeBg.setColor(selectedBg);
+            (current.isEmpty() ? offButton : allButton).setBackground(modeBg);
+        }
         modeRow.addView(offButton);
         modeRow.addView(allButton);
         layout.addView(modeRow);
 
-        // Full grid: every available Telegram reaction, plus a built-in full
-        // set merged in so the picker is never limited to a few emojis.
-        java.util.LinkedHashSet<String> emojiSet = new java.util.LinkedHashSet<>(selected);
-        java.util.List<org.telegram.tgnet.TLRPC.TL_availableReaction> reactions =
-                org.telegram.messenger.MediaDataController.getInstance(currentAccount).getReactionsList();
+        // Design 55: fixed order (reactions list, then built-in set) - the
+        // selected ones are only highlighted, never moved to the front.
+        // A3: premium reactions are hidden for non-premium users and
+        // chat-disallowed ones are hidden; already-selected exceptions stay
+        // visible but dimmed so they can be removed.
+        java.util.LinkedHashSet<String> emojiSet = new java.util.LinkedHashSet<>();
         if (reactions != null) {
             for (org.telegram.tgnet.TLRPC.TL_availableReaction r : reactions) {
                 if (r != null && !r.inactive && r.reaction != null && !r.reaction.isEmpty()) {
@@ -1818,37 +2072,67 @@ public class ChatActivity extends BaseFragment implements
         }
         String[] builtin = {"❤️", "👍", "👎", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊️", "🤡", "🥱", "🥴", "😍", "🐳", "❤️‍🔥", "🌚", "🌭", "💯", "🤣", "⚡", "🍌", "🏆", "💔", "🤨", "😐", "🍓", "🍾", "💋", "🖕", "😈", "😴", "😭", "🤓", "👻", "👨‍💻", "👀", "🎃", "🙈", "😇", "😨", "🤝", "✍️", "🤗", "🫡", "🎅", "🎄", "☃️", "💅", "🤪", "🗿", "🆒", "💘", "🙉", "🦄", "😘", "💊", "🙊", "😎", "👾", "🤷‍♂️", "🤷", "🤷‍♀️", "😡"};
         java.util.Collections.addAll(emojiSet, builtin);
-        java.util.ArrayList<String> emojis = new java.util.ArrayList<>(emojiSet);
+        emojiSet.addAll(selected);
+        java.util.ArrayList<String> emojis = new java.util.ArrayList<>();
+        for (String emoji : emojiSet) {
+            boolean unavailable = (!premium && premiumSet.contains(emoji))
+                    || (someAllowed && !ChatObject.reactionIsAvailable(chatInfo, emoji));
+            if (!unavailable || selected.contains(emoji)) {
+                emojis.add(emoji);
+            }
+        }
 
         android.widget.GridLayout grid = new android.widget.GridLayout(context);
         grid.setColumnCount(7);
+        final java.util.HashMap<String, TextView> cells = new java.util.HashMap<>();
+        final android.widget.ScrollView scroll = new android.widget.ScrollView(context);
         java.util.function.Consumer<String> addCell = emoji -> {
             TextView cell = new TextView(context);
             cell.setText(emoji);
             cell.setTextSize(26);
             cell.setGravity(android.view.Gravity.CENTER);
-            cell.setPadding(dp(6), dp(6), dp(6), dp(6));
-            if (selected.contains(emoji)) {
-                cell.setBackgroundColor(selectedBg);
+            boolean unavailable = (!premium && premiumSet.contains(emoji))
+                    || (someAllowed && !ChatObject.reactionIsAvailable(chatInfo, emoji));
+            if (unavailable) {
+                cell.setAlpha(0.35f);
             }
+            java.util.function.Consumer<Boolean> paint = isSelected -> {
+                android.graphics.drawable.GradientDrawable bg =
+                        new android.graphics.drawable.GradientDrawable();
+                bg.setCornerRadius(dp(12));
+                bg.setColor(isSelected ? selectedBg : 0x00000000);
+                cell.setBackground(bg);
+                cell.setSelected(isSelected);
+                cell.setContentDescription(emoji + (isSelected ? " נבחר" : "")
+                        + (unavailable ? " (לא זמין בצ׳אט הזה)" : ""));
+            };
+            paint.accept(selected.contains(emoji));
             cell.setOnClickListener(v -> {
                 if (selected.contains(emoji)) {
                     selected.remove(emoji);
-                    cell.setBackgroundColor(0x00000000);
+                    paint.accept(false);
+                } else if (unavailable) {
+                    Toast.makeText(context, !premium && premiumSet.contains(emoji)
+                            ? "האימוג׳י הזה לפרימיום בלבד"
+                            : "האימוג׳י הזה לא מותר בצ׳אט הזה", Toast.LENGTH_SHORT).show();
                 } else {
                     selected.add(emoji);
-                    cell.setBackgroundColor(selectedBg);
+                    paint.accept(true);
                 }
             });
-            grid.addView(cell);
+            cells.put(emoji, cell);
+            // Design 34/A10: uniform 48dp touch target for every cell.
+            android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+            lp.width = dp(48);
+            lp.height = dp(48);
+            grid.addView(cell, lp);
         };
         for (String emoji : emojis) {
             addCell.accept(emoji);
         }
-        android.widget.ScrollView scroll = new android.widget.ScrollView(context);
         scroll.addView(grid);
         layout.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(240)));
 
         // Manual emoji entry: type or paste any emoji of your own.
         LinearLayout manualRow = new LinearLayout(context);
@@ -1859,13 +2143,17 @@ public class ChatActivity extends BaseFragment implements
         manualField.setTextColor(textColor);
         manualField.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
         manualField.setTextSize(18);
+        manualField.setSingleLine(true);
+        manualField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         manualRow.addView(manualField, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView addButton = new TextView(context);
         addButton.setText("הוסף");
         addButton.setTextColor(accentColor);
         addButton.setTextSize(16);
-        addButton.setPadding(dp(16), dp(8), dp(8), dp(8));
+        addButton.setGravity(android.view.Gravity.CENTER);
+        addButton.setMinHeight(dp(48));
+        addButton.setPaddingRelative(dp(16), dp(8), dp(16), dp(8));
         manualRow.addView(addButton);
         layout.addView(manualRow);
 
@@ -1875,7 +2163,7 @@ public class ChatActivity extends BaseFragment implements
                 .setPositiveButton("שמור", null)
                 .setNegativeButton("ביטול", null)
                 .create();
-        addButton.setOnClickListener(v -> {
+        Runnable addManual = () -> {
             String raw = manualField.getText() == null ? "" : manualField.getText().toString().trim();
             if (raw.isEmpty()) {
                 Toast.makeText(context, "הקלד או הדבק אימוג׳י קודם", Toast.LENGTH_SHORT).show();
@@ -1885,26 +2173,63 @@ public class ChatActivity extends BaseFragment implements
             it.setText(raw);
             int end = it.next();
             String emoji = end > 0 ? raw.substring(0, end) : raw;
+            // A3: validate - a letter/comma here used to save a config that
+            // could never send anything, silently.
+            if (!knownSet.contains(emoji) && !meowIsEmojiGrapheme(emoji)) {
+                Toast.makeText(context, "זה לא נראה כמו אימוג׳י", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!premium && premiumSet.contains(emoji)) {
+                Toast.makeText(context, "האימוג׳י הזה לפרימיום בלבד", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (someAllowed && !ChatObject.reactionIsAvailable(chatInfo, emoji)) {
+                Toast.makeText(context, "האימוג׳י הזה לא מותר בצ׳אט הזה", Toast.LENGTH_SHORT).show();
+                return;
+            }
             if (!selected.contains(emoji)) {
                 selected.add(emoji);
-                if (!emojis.contains(emoji)) {
-                    emojis.add(emoji);
-                    addCell.accept(emoji);
-                }
+            }
+            // A10/design 36: update the existing cell, or add + scroll to it.
+            TextView cell = cells.get(emoji);
+            if (cell == null) {
+                emojis.add(emoji);
+                addCell.accept(emoji);
+                cell = cells.get(emoji);
+                final TextView newCell = cell;
+                scroll.post(() -> scroll.smoothScrollTo(0, Math.max(0, newCell.getTop() - dp(48))));
+            } else {
+                android.graphics.drawable.GradientDrawable bg =
+                        new android.graphics.drawable.GradientDrawable();
+                bg.setCornerRadius(dp(12));
+                bg.setColor(selectedBg);
+                cell.setBackground(bg);
+                cell.setSelected(true);
+                cell.setContentDescription(emoji + " נבחר");
             }
             manualField.setText("");
             Toast.makeText(context, "נוסף " + emoji + " — לחץ שמור", Toast.LENGTH_SHORT).show();
+        };
+        addButton.setOnClickListener(v -> addManual.run());
+        manualField.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                addManual.run();
+                return true;
+            }
+            return false;
         });
         offButton.setOnClickListener(v -> {
-            org.telegram.messenger.MeowSettings.setAutoReact(did, "");
-            org.telegram.messenger.MeowSettings.setAutoReactBackground(did, backgroundBox.isChecked());
+            org.telegram.messenger.MeowSettings.setAutoReact(currentAccount, did, "");
+            org.telegram.messenger.MeowSettings.setAutoReactBackground(currentAccount, did, backgroundBox.isChecked());
             Toast.makeText(context, "ריאקשן אוטומטי כובה בצ׳אט הזה", Toast.LENGTH_SHORT).show();
+            meowUpdateMenuLabels();
             dialog.dismiss();
         });
         allButton.setOnClickListener(v -> {
-            org.telegram.messenger.MeowSettings.setAutoReact(did, "all");
-            org.telegram.messenger.MeowSettings.setAutoReactBackground(did, backgroundBox.isChecked());
+            org.telegram.messenger.MeowSettings.setAutoReact(currentAccount, did, "all");
+            org.telegram.messenger.MeowSettings.setAutoReactBackground(currentAccount, did, backgroundBox.isChecked());
             Toast.makeText(context, "ריאקשן אוטומטי: הכל אקראי 🎲", Toast.LENGTH_SHORT).show();
+            meowUpdateMenuLabels();
             dialog.dismiss();
         });
         dialog.setOnShowListener(d -> {
@@ -1914,17 +2239,238 @@ public class ChatActivity extends BaseFragment implements
             }
             button.setOnClickListener(v -> {
                 if (selected.isEmpty()) {
+                    // A9: "Save" in existing "all" mode keeps "all" (e.g. the
+                    // user only came to flip the background switch).
+                    if ("all".equals(current)) {
+                        org.telegram.messenger.MeowSettings.setAutoReactBackground(currentAccount, did, backgroundBox.isChecked());
+                        Toast.makeText(context, "ריאקשן אוטומטי: הכל אקראי 🎲", Toast.LENGTH_SHORT).show();
+                        meowUpdateMenuLabels();
+                        dialog.dismiss();
+                        return;
+                    }
                     Toast.makeText(context, "בחר לפחות אימוג׳י אחד, או כיבוי / הכל אקראי", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                org.telegram.messenger.MeowSettings.setAutoReact(did, String.join(",", selected));
-                org.telegram.messenger.MeowSettings.setAutoReactBackground(did, backgroundBox.isChecked());
-                Toast.makeText(context, "ריאקשן אוטומטי: " + String.join(" ", selected)
-                        + (backgroundBox.isChecked() ? " (גם ברקע)" : " (רק כשהצ׳אט פתוח)"), Toast.LENGTH_SHORT).show();
+                org.telegram.messenger.MeowSettings.setAutoReact(currentAccount, did, String.join(",", selected));
+                org.telegram.messenger.MeowSettings.setAutoReactBackground(currentAccount, did, backgroundBox.isChecked());
+                // Design 59: short toast, not every emoji.
+                Toast.makeText(context, "ריאקשן אוטומטי הופעל (" + selected.size() + " אימוג׳ים"
+                        + (backgroundBox.isChecked() ? ", גם ברקע" : ", רק כשהצ׳אט פתוח") + ")",
+                        Toast.LENGTH_SHORT).show();
+                meowUpdateMenuLabels();
                 dialog.dismiss();
             });
         });
-        dialog.show();
+        showDialog(dialog); // A9/design 59: proper fragment lifecycle
+    }
+
+    // ---- MeowGram repeat-send (audit R1-R6) ----
+    // One run per chat, registered statically so it can be stopped from the
+    // chat menu even after leaving and re-entering the chat; holds only the
+    // application context (no Activity leak). A run does not survive the app
+    // process being killed - the dialog says so.
+    private static final java.util.concurrent.ConcurrentHashMap<String, MeowRepeatRun> meowRepeatRuns =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static class MeowRepeatRun {
+        final int account;
+        final long dialogId;
+        final String text;
+        final int count;
+        final long delayMs;
+        final boolean notify;
+        final MessageObject thread;
+        final Context appContext;
+        final long startedAtSec = System.currentTimeMillis() / 1000;
+        int attempted;
+        int confirmed;
+        int errors;
+        boolean cancelled;
+        boolean finished;
+        Runnable next;
+        NotificationCenter.NotificationCenterDelegate observer;
+        java.lang.ref.WeakReference<ChatActivity> ui;
+
+        MeowRepeatRun(int account, long dialogId, String text, int count, long delayMs,
+                      boolean notify, MessageObject thread, Context appContext, ChatActivity ui) {
+            this.account = account;
+            this.dialogId = dialogId;
+            this.text = text;
+            this.count = count;
+            this.delayMs = delayMs;
+            this.notify = notify;
+            this.thread = thread;
+            this.appContext = appContext;
+            this.ui = new java.lang.ref.WeakReference<>(ui);
+        }
+
+        String key() {
+            return account + ":" + dialogId;
+        }
+    }
+
+    private void meowRepeatToast(MeowRepeatRun run, String text) {
+        AndroidUtilities.runOnUIThread(() -> {
+            Context context = run.appContext != null ? run.appContext
+                    : ApplicationLoader.applicationContext;
+            if (context != null) {
+                Toast.makeText(context, text, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void meowRepeatUpdateUi(MeowRepeatRun run) {
+        AndroidUtilities.runOnUIThread(() -> {
+            ChatActivity activity = run.ui != null ? run.ui.get() : null;
+            if (activity != null) {
+                activity.meowUpdateMenuLabels();
+            }
+        });
+    }
+
+    private void meowRepeatFinish(MeowRepeatRun run, String message) {
+        synchronized (run) {
+            if (run.finished) {
+                return;
+            }
+            run.finished = true;
+        }
+        if (run.next != null) {
+            AndroidUtilities.cancelRunOnUIThread(run.next);
+        }
+        meowRepeatRuns.remove(run.key(), run);
+        if (run.observer != null) {
+            NotificationCenter.getInstance(run.account)
+                    .removeObserver(run.observer, NotificationCenter.messageReceivedByServer2);
+            NotificationCenter.getInstance(run.account)
+                    .removeObserver(run.observer, NotificationCenter.messageSendError);
+        }
+        meowRepeatToast(run, message);
+        meowRepeatUpdateUi(run);
+    }
+
+    private void meowStopRepeatSend() {
+        MeowRepeatRun run = meowRepeatRuns.get(currentAccount + ":" + dialog_id);
+        if (run == null || run.finished) {
+            meowShowRepeatSendDialog();
+            return;
+        }
+        run.cancelled = true;
+        meowRepeatFinish(run, "השליחה החוזרת נעצרה: נשלחו " + run.confirmed + " מתוך " + run.count);
+    }
+
+    private void meowRepeatStep(MeowRepeatRun run) {
+        if (run.cancelled || run.finished) {
+            return;
+        }
+        // R1/R3: stop if the account was logged out / switched away.
+        if (UserConfig.getInstance(run.account).getClientUserId() == 0) {
+            meowRepeatFinish(run, "השליחה החוזרת נעצרה: החשבון התנתק (נשלחו "
+                    + run.confirmed + " מתוך " + run.count + ")");
+            return;
+        }
+        // R2/R3: re-check permission and slowmode before every send.
+        if (run.dialogId < 0 && !org.telegram.messenger.DialogObject.isEncryptedDialog(run.dialogId)) {
+            TLRPC.Chat chat = MessagesController.getInstance(run.account).getChat(-run.dialogId);
+            if (chat == null || (ChatObject.isChannelAndNotMegaGroup(chat)
+                    ? !ChatObject.canPost(chat) : !ChatObject.canSendMessages(chat))) {
+                meowRepeatFinish(run, "השליחה החוזרת נעצרה: אין יותר הרשאת שליחה בצ׳אט (נשלחו "
+                        + run.confirmed + " מתוך " + run.count + ")");
+                return;
+            }
+            TLRPC.ChatFull chatFull = MessagesController.getInstance(run.account).getChatFull(-run.dialogId);
+            if (chatFull != null && chatFull.slowmode_next_send_date > 0) {
+                int now = org.telegram.tgnet.ConnectionsManager.getInstance(run.account).getCurrentTime();
+                long waitSec = chatFull.slowmode_next_send_date - now;
+                if (waitSec > 0) {
+                    // Respect slowmode instead of failing into it.
+                    run.next = () -> meowRepeatStep(run);
+                    AndroidUtilities.runOnUIThread(run.next, (waitSec + 1) * 1000L);
+                    return;
+                }
+            }
+        } else if (run.dialogId > 0
+                && MessagesController.getInstance(run.account).getUser(run.dialogId) == null) {
+            meowRepeatFinish(run, "השליחה החוזרת נעצרה: הצ׳אט כבר לא קיים (נשלחו "
+                    + run.confirmed + " מתוך " + run.count + ")");
+            return;
+        }
+        // R5: link previews on, notify per the silent choice.
+        SendMessagesHelper.getInstance(run.account).sendMessage(
+                SendMessagesHelper.SendMessageParams.of(run.text, run.dialogId, null, run.thread,
+                        null, true, null, null, null, run.notify, 0, 0, null, false));
+        run.attempted++;
+        meowRepeatUpdateUi(run);
+        if (run.attempted < run.count) {
+            run.next = () -> meowRepeatStep(run);
+            AndroidUtilities.runOnUIThread(run.next, run.delayMs);
+        } else {
+            // Give confirmations a moment to arrive before reporting (R3).
+            run.next = () -> meowRepeatFinish(run, "השליחה החוזרת הסתיימה: נשלחו "
+                    + run.confirmed + " מתוך " + run.count
+                    + (run.errors > 0 ? " (" + run.errors + " נכשלו)" : ""));
+            AndroidUtilities.runOnUIThread(run.next, 3000);
+        }
+    }
+
+    private void meowStartRepeatSend(String text, int count, int delaySeconds, boolean silent) {
+        final long did = dialog_id;
+        final int account = currentAccount;
+        MeowRepeatRun run = new MeowRepeatRun(account, did, text, count,
+                Math.max(1, delaySeconds) * 1000L, !silent, getThreadMessage(),
+                getContext() != null ? getContext().getApplicationContext() : null, this);
+        // R4: one run per chat.
+        if (meowRepeatRuns.putIfAbsent(run.key(), run) != null) {
+            Toast.makeText(getContext(), "כבר רצה שליחה חוזרת בצ׳אט הזה — אפשר לעצור אותה מהתפריט",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        // R3: track real confirmations/errors instead of counting attempts.
+        run.observer = (id, acc, args) -> {
+            try {
+                if (run.finished) {
+                    return;
+                }
+                if (id == NotificationCenter.messageReceivedByServer2 && args != null && args.length > 3) {
+                    Object msgObj = args[2];
+                    Object peerObj = args[3];
+                    if (msgObj instanceof TLRPC.Message) {
+                        TLRPC.Message msg = (TLRPC.Message) msgObj;
+                        boolean sameDialog = !(peerObj instanceof Long)
+                                || (Long) peerObj == run.dialogId;
+                        if (sameDialog && msg.out && run.text.equals(msg.message)
+                                && msg.date >= run.startedAtSec - 5
+                                && run.confirmed < run.attempted) {
+                            run.confirmed++;
+                            meowRepeatUpdateUi(run);
+                            if (run.attempted >= run.count && run.confirmed >= run.count) {
+                                meowRepeatFinish(run, "השליחה החוזרת הסתיימה: נשלחו "
+                                        + run.confirmed + " מתוך " + run.count);
+                            }
+                        }
+                    }
+                } else if (id == NotificationCenter.messageSendError
+                        && run.attempted > run.confirmed) {
+                    run.errors++;
+                    // R2: repeated send errors (flood/slowmode/blocked) stop
+                    // the run instead of hammering the server.
+                    if (run.errors >= 3) {
+                        meowRepeatFinish(run, "השליחה החוזרת נעצרה בגלל שגיאות שליחה "
+                                + "(אולי הגבלת ספאם): נשלחו " + run.confirmed
+                                + " מתוך " + run.count);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        };
+        NotificationCenter.getInstance(account)
+                .addObserver(run.observer, NotificationCenter.messageReceivedByServer2);
+        NotificationCenter.getInstance(account)
+                .addObserver(run.observer, NotificationCenter.messageSendError);
+        Toast.makeText(getContext(), "השליחה החוזרת התחילה: " + count
+                + " פעמים. לעצירה: תפריט הצ׳אט ← עצור שליחה חוזרת", Toast.LENGTH_LONG).show();
+        meowUpdateMenuLabels();
+        meowRepeatStep(run);
     }
 
     // MeowGram: send the same message N times with a delay between sends.
@@ -1937,37 +2483,68 @@ public class ChatActivity extends BaseFragment implements
             return;
         }
         final Context context = ctx;
+        // Design 12: theme colors on every label/field.
+        final int textColor = getThemedColor(Theme.key_dialogTextBlack);
+        final int hintColor = getThemedColor(Theme.key_windowBackgroundWhiteGrayText);
         LinearLayout layout = new LinearLayout(context);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(24), dp(8), dp(24), dp(4));
 
         TextView messageLabel = new TextView(context);
         messageLabel.setText("הודעה");
+        messageLabel.setTextColor(textColor);
         layout.addView(messageLabel);
         EditText messageField = new EditText(context);
         messageField.setHint("מה לשלוח?");
-        if (chatActivityEnterView != null && chatActivityEnterView.getFieldText() != null) {
-            messageField.setText(chatActivityEnterView.getFieldText());
+        messageField.setTextColor(textColor);
+        messageField.setHintTextColor(hintColor);
+        final String prefilled = chatActivityEnterView != null
+                && chatActivityEnterView.getFieldText() != null
+                ? chatActivityEnterView.getFieldText().toString() : null;
+        if (prefilled != null) {
+            messageField.setText(prefilled);
         }
         layout.addView(messageField);
 
         TextView countLabel = new TextView(context);
         countLabel.setText("כמה פעמים? (1–100)");
+        countLabel.setTextColor(textColor);
         countLabel.setPadding(0, dp(14), 0, 0);
         layout.addView(countLabel);
         EditText countField = new EditText(context);
         countField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        countField.setTextColor(textColor);
+        countField.setHintTextColor(hintColor);
         countField.setText("5");
         layout.addView(countField);
 
         TextView delayLabel = new TextView(context);
-        delayLabel.setText("דיליי בשניות בין שליחה לשליחה (0–60)");
+        // Design 54: "השהיה", not "דיליי". R2: minimum 1 second.
+        delayLabel.setText("השהיה בשניות בין שליחה לשליחה (1–60)");
+        delayLabel.setTextColor(textColor);
         delayLabel.setPadding(0, dp(14), 0, 0);
         layout.addView(delayLabel);
         EditText delayField = new EditText(context);
         delayField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        delayField.setTextColor(textColor);
+        delayField.setHintTextColor(hintColor);
         delayField.setText("2");
         layout.addView(delayField);
+
+        // R5: silent-send choice.
+        android.widget.CheckBox silentBox = new android.widget.CheckBox(context);
+        silentBox.setText("שליחה שקטה (בלי התראה לצד השני)");
+        silentBox.setTextColor(textColor);
+        silentBox.setMinHeight(dp(48));
+        layout.addView(silentBox);
+
+        // R6/R1/R4: say the limits up front.
+        TextView warning = new TextView(context);
+        warning.setText("אפשר לעצור בכל רגע מתפריט הצ׳אט. שליחה מהירה של הרבה הודעות זהות עלולה להביא הגבלת ספאם מטלגרם. הריצה לא שורדת סגירת האפליקציה.");
+        warning.setTextColor(hintColor);
+        warning.setTextSize(13);
+        warning.setPadding(0, dp(10), 0, 0);
+        layout.addView(warning);
 
         AlertDialog dialog = new AlertDialog.Builder(context, themeDelegate)
                 .setTitle("שליחה חוזרת")
@@ -1981,50 +2558,45 @@ public class ChatActivity extends BaseFragment implements
                 return;
             }
             button.setOnClickListener(v -> {
-                String text = messageField.getText() != null ? messageField.getText().toString().trim() : "";
+                String text = messageField.getText() != null ? messageField.getText().toString() : "";
                 int count;
                 int delaySeconds;
                 try {
                     count = Integer.parseInt(countField.getText().toString().trim());
                     delaySeconds = Integer.parseInt(delayField.getText().toString().trim());
                 } catch (Exception e) {
-                    Toast.makeText(context, "מספר פעמים ודיליי חייבים להיות מספרים", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(context, "מספר פעמים והשהיה חייבים להיות מספרים", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (text.isEmpty()) {
+                if (text.trim().isEmpty()) {
                     Toast.makeText(context, "צריך לכתוב הודעה", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (text.length() > 4096) {
+                    Toast.makeText(context, "ההודעה ארוכה מדי (מקסימום 4096 תווים)", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (count < 1 || count > 100) {
                     Toast.makeText(context, "מספר פעמים חייב להיות בין 1 ל־100", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (delaySeconds < 0 || delaySeconds > 60) {
-                    Toast.makeText(context, "הדיליי חייב להיות בין 0 ל־60 שניות", Toast.LENGTH_SHORT).show();
+                if (delaySeconds < 1 || delaySeconds > 60) {
+                    Toast.makeText(context, "ההשהיה חייבת להיות בין 1 ל־60 שניות", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 dialog.dismiss();
-                final long did = dialog_id;
-                final int account = currentAccount;
-                final MessageObject thread = getThreadMessage();
-                Toast.makeText(context, "השליחה החוזרת התחילה: " + count + " פעמים", Toast.LENGTH_SHORT).show();
-                final int[] sent = {0};
-                final Runnable[] sendNext = new Runnable[1];
-                sendNext[0] = () -> {
-                    SendMessagesHelper.getInstance(account).sendMessage(
-                            SendMessagesHelper.SendMessageParams.of(text, did, null, thread, null, false, null, null, null, true, 0, 0, null, false));
-                    sent[0]++;
-                    if (sent[0] < count) {
-                        AndroidUtilities.runOnUIThread(sendNext[0], delaySeconds * 1000L);
-                    } else {
-                        Toast.makeText(context, "השליחה החוזרת הסתיימה", Toast.LENGTH_SHORT).show();
-                    }
-                };
-                sendNext[0].run();
+                // R5: clear the compose box if the text came from it, so it
+                // is not sent again by hand by mistake.
+                if (prefilled != null && prefilled.equals(text)
+                        && chatActivityEnterView != null) {
+                    chatActivityEnterView.setFieldText("");
+                }
+                meowStartRepeatSend(text, count, delaySeconds, silentBox.isChecked());
             });
         });
         showDialog(dialog);
     }
+
     private final static int chat_menu_topics_panel = 75;
 
     private final static int id_chat_compose_panel = 1000;
@@ -4133,7 +4705,7 @@ public class ChatActivity extends BaseFragment implements
                 } else if (id == meow_mark_read) {
                     getMessagesController().meowMarkReadNow(dialog_id, getThreadId());
                 } else if (id == meow_repeat_send) {
-                    meowShowRepeatSendDialog();
+                    meowStopRepeatSend(); // stops a running run, else opens the dialog (R1)
                 } else if (id == meow_auto_react) {
                     meowShowAutoReactDialog();
                 } else if (id == view_as_topics) {
@@ -4690,18 +5262,22 @@ public class ChatActivity extends BaseFragment implements
             otherIcon.addView(headerItem.getIconView());
             headerItem.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
             if (org.telegram.messenger.MeowSettings.manualRead()) {
-                headerItem.lazilyAddSubItem(meow_mark_read, R.drawable.msg_markunread, "סמן כנקרא");
+                // Design 13: msg_markread, not the "mark as unread" icon.
+                headerItem.lazilyAddSubItem(meow_mark_read, R.drawable.msg_markread, "סמן כנקרא");
             }
-            headerItem.lazilyAddSubItem(meow_repeat_send, R.drawable.msg_send, "שליחה חוזרת");
-            {
-                String meowAutoReactConfig = org.telegram.messenger.MeowSettings.autoReact(dialog_id);
-                String meowAutoReactLabel = "ריאקשן אוטומטי";
-                if ("all".equals(meowAutoReactConfig)) {
-                    meowAutoReactLabel = "ריאקשן אוטומטי: הכל 🎲";
-                } else if (!meowAutoReactConfig.isEmpty()) {
-                    meowAutoReactLabel = "ריאקשן אוטומטי: " + meowAutoReactConfig.replace(",", " ");
-                }
-                headerItem.lazilyAddSubItem(meow_auto_react, R.drawable.msg_emoji_smiles, meowAutoReactLabel);
+            // R2/A7: only offer these where they can actually work - but
+            // an already-running repeat-send must stay stoppable from the
+            // menu even if send permission was lost in the meantime.
+            MeowRepeatRun meowActiveRun = meowRepeatRuns.get(currentAccount + ":" + dialog_id);
+            if (meowCanRepeatSend() || (meowActiveRun != null && !meowActiveRun.finished)) {
+                meowRepeatMenuItem = headerItem.lazilyAddSubItem(meow_repeat_send, R.drawable.msg_send, "שליחה חוזרת");
+            }
+            if (meowCanAutoReact()) {
+                meowAutoReactMenuItem = headerItem.lazilyAddSubItem(meow_auto_react, R.drawable.msg_emoji_smiles, meowAutoReactLabel());
+            }
+            if (meowRepeatMenuItem != null || meowAutoReactMenuItem != null) {
+                headerItem.lazilyAddColoredGap(); // design 37: separate Meow items
+                meowUpdateMenuLabels();
             }
 
             if (currentUser != null && currentUser.self && chatMode != MODE_SAVED) {
@@ -17767,7 +18343,8 @@ public class ChatActivity extends BaseFragment implements
         }
         updateFloatingTopicView();
         invalidateChatListViewTopPadding();
-        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && !getMessagesController().ignoreSetOnline) {
+        if (!firstLoading && !paused && !inPreviewMode && (chatMode == 0 || chatMode == MODE_SUGGESTIONS) && !getMessagesController().ignoreSetOnline
+                && (!meowIsLockedChat() || meowLockUnlocked)) {
             int scheduledRead = 0;
             if ((maxPositiveUnreadId != Integer.MIN_VALUE || maxNegativeUnreadId != Integer.MAX_VALUE)) {
                 int counterDecrement = 0;
@@ -21036,9 +21613,9 @@ public class ChatActivity extends BaseFragment implements
                     if (currentChat.linked_monoforum_id != 0) {
                         TLRPC.Chat chat = getMessagesController().getChat(currentChat.linked_monoforum_id);
                         if (chat == null) chat = currentChat;
-                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
+                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id) : chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
                     } else {
-                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+                        avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
                     }
                 } else if (threadMessageId > 0) {
                     final TLRPC.User user = getMessagesController().getUser(threadMessageId);
@@ -21046,10 +21623,10 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     TLRPC.Chat chat = getMessagesController().getChat(-threadMessageId);
                     if (chat == null) chat = currentChat;
-                    avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
+                    avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id) : chat.title)), chat.scam, chat.fake, chat.verified, false, chat.emoji_status, animated);
                 }
             } else {
-                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
             }
         } else if (chatMode == MODE_WELCOME_MESSAGES) {
             avatarContainer.setTitle(getString(R.string.WelcomeMessage));
@@ -21085,7 +21662,7 @@ public class ChatActivity extends BaseFragment implements
             } else if (user != null) {
                 avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(UserObject.getUserName(user))));
             } else if (chat != null) {
-                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title)));
+                avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id) : chat.title)));
             } else {
                 avatarContainer.setTitle("");
             }
@@ -21114,7 +21691,7 @@ public class ChatActivity extends BaseFragment implements
         } else if (chatMode == MODE_PINNED) {
             avatarContainer.setTitle(LocaleController.formatPluralString("PinnedMessagesCount", getPinnedMessagesCount()));
         } else if (currentChat != null) {
-            avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
+            avatarContainer.setTitle(AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -currentChat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -currentChat.id) : currentChat.title)), currentChat.scam, currentChat.fake, currentChat.verified, false, currentChat.emoji_status, animated);
         } else if (currentUser != null) {
             if (currentUser.self) {
                 avatarContainer.setTitle(LocaleController.getString(R.string.SavedMessages));
@@ -21944,6 +22521,26 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
+        if (requestCode == meow_chat_lock_request) {
+            meowLockPromptShowing = false;
+            if (resultCode == Activity.RESULT_OK) {
+                meowLockUnlocked = true;
+                if (fragmentView != null) {
+                    fragmentView.setVisibility(View.VISIBLE);
+                }
+                if (actionBar != null) {
+                    actionBar.setVisibility(View.VISIBLE);
+                }
+                if (chatMode == 0) {
+                    getNotificationsController().setOpenedDialogId(dialog_id, getTopicId());
+                }
+                org.telegram.messenger.MeowAutoReact.setOpenedChat(
+                        currentAccount, dialog_id, getTopicId());
+            } else {
+                finishFragment();
+            }
+            return;
+        }
         if (requestCode == org.telegram.messenger.MeowMediaSaver.REQUEST_SAVE_AS) {
             org.telegram.messenger.MeowMediaSaver.onSaveAsResult(getParentActivity(), resultCode, data);
             return;
@@ -22262,7 +22859,9 @@ public class ChatActivity extends BaseFragment implements
 
             resumeDelayedFragmentAnimation();
             MessageObject messageObject = messArr.get(0);
-            getMessagesController().markDialogAsRead(dialog_id, messageObject.getId(), messageObject.getId(), messageObject.messageOwner.date, false, 0, 0, true, 0);
+            if (!meowIsLockedChat() || meowLockUnlocked) {
+                getMessagesController().markDialogAsRead(dialog_id, messageObject.getId(), messageObject.getId(), messageObject.messageOwner.date, false, 0, 0, true, 0);
+            }
             AndroidUtilities.cancelRunOnUIThread(fragmentTransitionRunnable);
             fragmentTransitionRunnable.run();
             return;
@@ -31665,6 +32264,8 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onResume() {
         super.onResume();
+        meowCheckChatLockGate(); // P8: locked-chat gate on every entry path
+        meowUpdateMenuLabels();
         if (MeowSettings.keepScreenOn() && getParentActivity() != null) {
             getParentActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -31750,7 +32351,15 @@ public class ChatActivity extends BaseFragment implements
         }
 
         if (chatMode == 0) {
-            getNotificationsController().setOpenedDialogId(dialog_id, getTopicId());
+            // A locked chat that was never unlocked is not "opened":
+            // no notification suppression and no read state for it.
+            if (!meowIsLockedChat() || meowLockUnlocked) {
+                getNotificationsController().setOpenedDialogId(dialog_id, getTopicId());
+            }
+            // A6: volatile, topic-aware open-chat state for auto-react.
+            if (!meowIsLockedChat() || meowLockUnlocked) {
+                org.telegram.messenger.MeowAutoReact.setOpenedChat(currentAccount, dialog_id, getTopicId());
+            }
         }
         getMessagesController().setLastVisibleDialogId(dialog_id, chatMode == MODE_SCHEDULED, true);
         if (scrollToTopOnResume) {
@@ -31909,7 +32518,12 @@ public class ChatActivity extends BaseFragment implements
             closeMenu();
         }
         long replyId = threadMessageId;
-        getMessagesController().markDialogAsReadNow(dialog_id, replyId);
+        meowPausedAt = System.currentTimeMillis();
+        org.telegram.messenger.MeowAutoReact.clearOpenedChat(currentAccount, dialog_id);
+        // P8: a locked chat that was never unlocked must not send read receipts.
+        if (!meowIsLockedChat() || meowLockUnlocked) {
+            getMessagesController().markDialogAsReadNow(dialog_id, replyId);
+        }
         final boolean keepVoiceRecording = keepVoiceRecordingOnPause && saveVoiceRecordingForRestore();
         keepVoiceRecordingOnPause = false;
         if (keepVoiceRecording) {
@@ -48245,36 +48859,52 @@ public class ChatActivity extends BaseFragment implements
             icons.add(R.drawable.outline_revert_24);
         }
 
-        // Meow fork: save view-once / restricted media to the app-private gallery,
-        // and open edit history from the menu as a fallback to the pencil icon.
+        // Meow fork: save view-once / restricted media, save-as, copy text and
+        // edit history. Design 14: inserted BEFORE the official "Delete"
+        // (destructive action stays last), distinct icons, and no duplicate
+        // save entry when the official one is already in the menu.
         if (selectedObject != null && selectedObject.messageOwner != null) {
             boolean meowSecretMedia = selectedObject.isSecretMediaRaw() || selectedObject.isVoiceOnceRaw() || selectedObject.isRoundOnceRaw();
             boolean meowRestricted = isPeerNoForwards() || selectedObject.messageOwner.noforwards;
             boolean meowHasMedia = selectedObject.getDocument() != null || selectedObject.isPhoto();
-            if (meowHasMedia && ((MeowSettings.saveViewOnce() && meowSecretMedia) || (MeowSettings.restrictedSave() && meowRestricted))) {
-                items.add("שמור לגלריה");
-                options.add(OPTION_MEOW_SAVE_PRIVATE);
-                icons.add(R.drawable.msg_download);
+            boolean meowOfficialSave = options.contains(OPTION_SAVE_TO_GALLERY)
+                    || options.contains(OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC);
+            int meowInsertAt = options.indexOf(OPTION_DELETE);
+            if (meowInsertAt < 0) {
+                meowInsertAt = items.size();
+            }
+            java.util.ArrayList<String> meowItems = new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> meowOptions = new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> meowIcons = new java.util.ArrayList<>();
+            if (meowHasMedia && !meowOfficialSave
+                    && ((MeowSettings.saveViewOnce() && meowSecretMedia) || (MeowSettings.restrictedSave() && meowRestricted))) {
+                meowItems.add("שמור לגלריה");
+                meowOptions.add(OPTION_MEOW_SAVE_PRIVATE);
+                meowIcons.add(R.drawable.msg_gallery);
             }
             // Save-as for any file/media (e.g. an APK) into the chosen folder.
-            if (meowHasMedia && !meowRestricted || meowHasMedia && MeowSettings.restrictedSave()) {
-                items.add("שמור בשם…");
-                options.add(OPTION_MEOW_SAVE_AS);
-                icons.add(R.drawable.msg_download);
+            if (meowHasMedia && (!meowRestricted || MeowSettings.restrictedSave())) {
+                meowItems.add("שמור בשם…");
+                meowOptions.add(OPTION_MEOW_SAVE_AS);
+                meowIcons.add(R.drawable.msg_download);
             }
-            if (MeowSettings.restrictedSave() && meowRestricted
+            if (MeowSettings.restrictedSave() && meowRestricted && !options.contains(OPTION_COPY)
                     && (selectedObject.type == MessageObject.TYPE_TEXT || selectedObject.type == MessageObject.TYPE_ARTICLE
                         || getMessageCaption(selectedObject, selectedObjectGroup) != null
                         || !TextUtils.isEmpty(selectedObject.messageOwner.message))) {
-                items.add("העתק טקסט");
-                options.add(OPTION_MEOW_COPY_TEXT);
-                icons.add(R.drawable.msg_copy);
+                meowItems.add("העתק טקסט");
+                meowOptions.add(OPTION_MEOW_COPY_TEXT);
+                meowIcons.add(R.drawable.msg_copy);
             }
-            if (MeowHistory.hasHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId())) {
-                items.add("היסטוריית עריכות");
-                options.add(OPTION_MEOW_EDIT_HISTORY);
-                icons.add(R.drawable.msg_edit);
+            if (MeowHistory.enabled()
+                    && MeowHistory.hasHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId())) {
+                meowItems.add("היסטוריית עריכות");
+                meowOptions.add(OPTION_MEOW_EDIT_HISTORY);
+                meowIcons.add(R.drawable.msg_edit);
             }
+            items.addAll(meowInsertAt, meowItems);
+            options.addAll(meowInsertAt, meowOptions);
+            icons.addAll(meowInsertAt, meowIcons);
         }
     }
 

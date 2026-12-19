@@ -279,6 +279,10 @@ public class BotForumHelper extends BaseController {
             final TLRPC.TL_sendMessageStopDraftAction action = new TLRPC.TL_sendMessageStopDraftAction();
             action.random_id = randomId;
 
+            // MeowGram P19: do not reveal presence in typing-hidden/ghost chats.
+            if (MeowSettings.isTypingHiddenDialog(currentAccount, userId) || MeowSettings.isGhostDialog(currentAccount, userId)) {
+                return;
+            }
             final TLRPC.TL_messages_setTyping req = new TLRPC.TL_messages_setTyping();
             req.peer = getMessagesController().getInputPeer(userId);
             req.action = action;

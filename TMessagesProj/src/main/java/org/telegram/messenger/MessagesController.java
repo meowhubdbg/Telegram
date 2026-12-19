@@ -401,6 +401,7 @@ public class MessagesController extends BaseController implements NotificationCe
     private int statusRequest;
     private int statusSettingState;
     private boolean offlineSent;
+    private long meowOfflineLastAttempt;
     private String uploadingAvatar;
     private final LongSparseArray<ArrayList<MessageObject>> welcomeMessages = new LongSparseArray<>();
 
@@ -1091,6 +1092,10 @@ public class MessagesController extends BaseController implements NotificationCe
         public int maxDate;
         public long sendRequestTime;
         public boolean meowExplicit;
+        // MeowGram: task was held back by manual-read; dropping it when the
+        // toggle goes off prevents a retroactive burst of read receipts (P7).
+        public boolean meowHeldByManual;
+        public boolean meowDelayApplied;
     }
 
     public static class PrintingUser {
@@ -4025,7 +4030,7 @@ public class MessagesController extends BaseController implements NotificationCe
         } else {
             // MeowGram alias (#7): chat/group alias where getPeerName is used.
             if (MeowSettings.aliasesEnabled()) {
-                String meowAlias = MeowSettings.alias(dialogId);
+                String meowAlias = MeowSettings.alias(currentAccount, dialogId);
                 if (meowAlias != null && !meowAlias.trim().isEmpty()) {
                     return meowAlias;
                 }
@@ -6400,8 +6405,29 @@ public class MessagesController extends BaseController implements NotificationCe
         });
     }
 
+    // MeowGram P4: a delete task loaded into memory before the toggle was
+    // enabled must not fire for secret chats afterwards.
+    private LongSparseArray<ArrayList<Integer>> meowFilterSecretDeleteTasks(LongSparseArray<ArrayList<Integer>> tasks) {
+        if (tasks == null || !MeowSettings.ignoreSelfDestruct()) {
+            return tasks;
+        }
+        LongSparseArray<ArrayList<Integer>> filtered = null;
+        for (int a = 0, N = tasks.size(); a < N; a++) {
+            if (DialogObject.isEncryptedDialog(tasks.keyAt(a))) {
+                continue;
+            }
+            if (filtered == null) {
+                filtered = new LongSparseArray<>();
+            }
+            filtered.put(tasks.keyAt(a), tasks.valueAt(a));
+        }
+        return filtered;
+    }
+
     private boolean checkDeletingTask(boolean runnable) {
         int currentServerTime = getConnectionsManager().getCurrentTime();
+        currentDeletingTaskMids = meowFilterSecretDeleteTasks(currentDeletingTaskMids);
+        currentDeletingTaskMediaMids = meowFilterSecretDeleteTasks(currentDeletingTaskMediaMids);
 
         if ((currentDeletingTaskMids != null || currentDeletingTaskMediaMids != null) && (runnable || currentDeletingTaskTime != 0 && currentDeletingTaskTime <= currentServerTime)) {
             currentDeletingTaskTime = 0;
@@ -8688,8 +8714,12 @@ public class MessagesController extends BaseController implements NotificationCe
                         });
                     }
                 }
-            } else if ((statusSettingState != 2 || (meowHideOnline && statusRequest == 0)) && !offlineSent && (meowHideOnline || Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000)) {
+            } else if ((statusSettingState != 2 || (meowHideOnline && statusRequest == 0
+                    // MeowGram P20: back off instead of retrying offline=true every tick.
+                    && System.currentTimeMillis() - meowOfflineLastAttempt >= 55000))
+                    && !offlineSent && (meowHideOnline || Math.abs(System.currentTimeMillis() - getConnectionsManager().getPauseTime()) >= 2000)) {
                 statusSettingState = 2;
+                meowOfflineLastAttempt = System.currentTimeMillis();
                 if (statusRequest != 0) {
                     getConnectionsManager().cancelRequest(statusRequest, true);
                 }
@@ -8698,10 +8728,8 @@ public class MessagesController extends BaseController implements NotificationCe
                 statusRequest = getConnectionsManager().sendRequest(req, (response, error) -> {
                     if (error == null) {
                         offlineSent = true;
-                    } else {
-                        if (lastStatusUpdateTime != 0) {
-                            lastStatusUpdateTime += 5000;
-                        }
+                    } else if (lastStatusUpdateTime != 0) {
+                        lastStatusUpdateTime += 5000;
                     }
                     statusRequest = 0;
                 });
@@ -8733,12 +8761,20 @@ public class MessagesController extends BaseController implements NotificationCe
         if (Math.abs(System.currentTimeMillis() - lastViewsCheckTime) >= 5000) {
             lastViewsCheckTime = System.currentTimeMillis();
             if (channelViewsToSend.size() != 0) {
+                boolean meowViewsIncrementSent = false;
                 for (int a = 0; a < channelViewsToSend.size(); a++) {
                     long key = channelViewsToSend.keyAt(a);
+                    // MeowGram P18/P22: ghost and channel-no-views must not even
+                    // send getMessagesViews (it tells the server what was viewed).
+                    if (MeowSettings.channelNoViews() || MeowSettings.isGhostDialog(currentAccount, key)
+                            || MeowSettings.randomReadDelay()) {
+                        continue;
+                    }
                     TLRPC.TL_messages_getMessagesViews req = new TLRPC.TL_messages_getMessagesViews();
                     req.peer = getInputPeer(key);
                     req.id = channelViewsToSend.valueAt(a);
-                    req.increment = a == 0 && !MeowSettings.channelNoViews();
+                    req.increment = !meowViewsIncrementSent;
+                    meowViewsIncrementSent = true;
                     getConnectionsManager().sendRequest(req, (response, error) -> {
                         if (response != null) {
                             TLRPC.TL_messages_messageViews res = (TLRPC.TL_messages_messageViews) response;
@@ -9538,7 +9574,7 @@ public class MessagesController extends BaseController implements NotificationCe
             return false;
         }
         // MeowGram (#3/#1 ghost): no typing indicator for hidden/ghost chats.
-        if (MeowSettings.isTypingHiddenDialog(dialogId) || MeowSettings.isGhostDialog(dialogId)) {
+        if (MeowSettings.isTypingHiddenDialog(currentAccount, dialogId) || MeowSettings.isGhostDialog(currentAccount, dialogId)) {
             return false;
         }
         final long selfId = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
@@ -12580,6 +12616,62 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
+    // ---- MeowGram central read-receipt gate (P5/P16/P22) ----
+
+    public boolean meowIsBroadcastDialog(long dialogId) {
+        if (dialogId >= 0 || DialogObject.isEncryptedDialog(dialogId)) {
+            return false;
+        }
+        TLRPC.Chat chat = getChat(-dialogId);
+        return chat != null && chat.broadcast;
+    }
+
+    /**
+     * True when no read receipt of any kind may go to the server for this
+     * dialog: ghost chat, manual-read (until the explicit tap), or a
+     * broadcast channel with channel-no-views. The explicit manual tap
+     * (meowExplicit) overrides manual-read only; ghost and channel-no-views
+     * still win (P36).
+     */
+    public boolean meowShouldSuppressRead(long dialogId, boolean meowExplicit) {
+        if (MeowSettings.isGhostDialog(currentAccount, dialogId)) {
+            return true;
+        }
+        if (MeowSettings.channelNoViews() && meowIsBroadcastDialog(dialogId)) {
+            return true;
+        }
+        return MeowSettings.manualRead() && !meowExplicit;
+    }
+
+    public boolean meowShouldSuppressRead(long dialogId) {
+        return meowShouldSuppressRead(dialogId, false);
+    }
+
+    private static long meowRandomReadDelayMillis() {
+        return 30000 + (long) (Math.random() * 150000);
+    }
+
+    /**
+     * Gate a one-shot read request. Returns true when the request was handled
+     * here (suppressed, or delayed by random-read-delay); the caller must not
+     * send it itself then. Suppression is re-checked when a delayed request
+     * finally fires, so enabling ghost/manual in the meantime still blocks it.
+     */
+    public boolean meowGateReadRequest(long dialogId, Runnable sendRequest) {
+        if (meowShouldSuppressRead(dialogId)) {
+            return true;
+        }
+        if (MeowSettings.randomReadDelay()) {
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!meowShouldSuppressRead(dialogId)) {
+                    sendRequest.run();
+                }
+            }, meowRandomReadDelayMillis());
+            return true;
+        }
+        return false;
+    }
+
     public void markMessageContentAsRead(MessageObject messageObject) {
         if (messageObject.scheduled) {
             return;
@@ -12599,7 +12691,15 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         if (messageObject.getId() < 0) {
             markMessageAsRead(messageObject.getDialogId(), messageObject.messageOwner.random_id, Integer.MIN_VALUE);
+        } else if (meowGateReadRequest(dialogId, () -> markMessageContentAsReadServer(messageObject))) {
+            // suppressed or delayed by the central gate; local state already applied
         } else {
+            markMessageContentAsReadServer(messageObject);
+        }
+    }
+
+    private void markMessageContentAsReadServer(MessageObject messageObject) {
+        {
             if (messageObject.messageOwner.peer_id.channel_id != 0) {
                 TLRPC.TL_channels_readMessageContents req = new TLRPC.TL_channels_readMessageContents();
                 req.channel = getInputChannel(messageObject.messageOwner.peer_id.channel_id);
@@ -12625,6 +12725,15 @@ public class MessagesController extends BaseController implements NotificationCe
 
     public void markMentionMessageAsRead(int mid, long channelId, long did) {
         getMessagesStorage().markMentionMessageAsRead(-channelId, mid, did);
+        // MeowGram P5: mention content-read goes through the central gate.
+        long meowDialogId = did != 0 ? did : -channelId;
+        if (meowGateReadRequest(meowDialogId, () -> markMentionMessageAsReadServer(mid, channelId))) {
+            return;
+        }
+        markMentionMessageAsReadServer(mid, channelId);
+    }
+
+    private void markMentionMessageAsReadServer(int mid, long channelId) {
         if (channelId != 0) {
             TLRPC.TL_channels_readMessageContents req = new TLRPC.TL_channels_readMessageContents();
             req.channel = getInputChannel(channelId);
@@ -12675,6 +12784,18 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markMessageAsRead2(long dialogId, int mid, TLRPC.InputChannel inputChannel, int ttl, long taskId, boolean createDeleteTask) {
+        // MeowGram P5: ghost/manual/channel-no-views suppress the TTL viewed
+        // acknowledgement too; the local expiry task still runs.
+        if (!MeowSettings.ignoreViewOnce() && meowShouldSuppressRead(dialogId)) {
+            if (taskId != 0) {
+                getMessagesStorage().removePendingTask(taskId);
+            }
+            if (createDeleteTask && mid != 0 && ttl > 0) {
+                int meowTime = getConnectionsManager().getCurrentTime();
+                getMessagesStorage().createTaskForMid(dialogId, mid, meowTime, meowTime, ttl, false);
+            }
+            return;
+        }
         if (MeowSettings.ignoreViewOnce()) {
             // No viewed acknowledgement to the server and no local delete task:
             // the media stays openable from the local copy again and again.
@@ -12740,9 +12861,9 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void markMessageAsRead(long dialogId, long randomId, int ttl) {
-        if (MeowSettings.ignoreViewOnce()) {
-            return;
-        }
+        // MeowGram P4/P13: ignore-view-once suppresses only the viewed
+        // receipt below; the self-destruct timer is governed by its own
+        // toggle inside createTaskForSecretChat.
         if (randomId == 0 || dialogId == 0 || ttl <= 0 && ttl != Integer.MIN_VALUE) {
             return;
         }
@@ -12756,7 +12877,7 @@ public class MessagesController extends BaseController implements NotificationCe
         ArrayList<Long> randomIds = new ArrayList<>();
         randomIds.add(randomId);
         // MeowGram ghost (#1) / manual read: do not send the secret-chat read receipt.
-        if (!MeowSettings.isGhostDialog(dialogId) && !MeowSettings.manualRead()) {
+        if (!MeowSettings.ignoreViewOnce() && !meowShouldSuppressRead(dialogId)) {
             getSecretChatHelper().sendMessagesReadMessage(chat, randomIds, null);
         }
         if (ttl > 0) {
@@ -12766,25 +12887,12 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     private void completeReadTask(ReadTask task) {
-        // MeowGram ghost (#1): local read state was already applied in
+        // MeowGram central gate (P5/P22/P36): ghost, manual-read (until the
+        // explicit tap) and channel-no-views for broadcast channels incl.
+        // their discussion threads. Local read state was already applied in
         // markDialogAsRead; only the server request is suppressed here.
-        // This also covers markDialogAsReadNow flushing a queued task.
-        if (MeowSettings.isGhostDialog(task.dialogId)) {
+        if (meowShouldSuppressRead(task.dialogId, task.meowExplicit)) {
             return;
-        }
-        // MeowGram manual read (#2): nothing goes to the server until the
-        // user explicitly taps "mark as read" (meowExplicit).
-        if (MeowSettings.manualRead() && !task.meowExplicit) {
-            return;
-        }
-        // MeowGram channel no-views (#65): do not send channels.readHistory
-        // for broadcast channels; local read state was already applied.
-        if (MeowSettings.channelNoViews() && !task.meowExplicit && task.replyId == 0
-                && task.dialogId < 0 && !DialogObject.isEncryptedDialog(task.dialogId)) {
-            TLRPC.Chat meowChat = getChat(-task.dialogId);
-            if (meowChat != null && meowChat.broadcast) {
-                return;
-            }
         }
         if (task.replyId != 0 && task.monoForumPeerId == 0) {
             TLRPC.TL_messages_readDiscussion req = new TLRPC.TL_messages_readDiscussion();
@@ -12838,14 +12946,42 @@ public class MessagesController extends BaseController implements NotificationCe
         }
     }
 
+    // MeowGram P7/P16: decide what happens to a queued read task.
+    // 0 = keep queued, 1 = drop silently, 2 = send now.
+    private int meowReadTaskAction(ReadTask task, long time) {
+        if (!task.meowExplicit) {
+            if (MeowSettings.isGhostDialog(currentAccount, task.dialogId)
+                    || (MeowSettings.channelNoViews() && meowIsBroadcastDialog(task.dialogId))) {
+                return 1;
+            }
+            if (MeowSettings.manualRead()) {
+                task.meowHeldByManual = true;
+                return 0;
+            }
+            if (task.meowHeldByManual) {
+                // Manual-read was switched off: never flush held receipts.
+                return 1;
+            }
+            if (MeowSettings.randomReadDelay() && !task.meowDelayApplied) {
+                task.meowDelayApplied = true;
+                task.sendRequestTime = Math.max(task.sendRequestTime, time + meowRandomReadDelayMillis());
+                return 0;
+            }
+        }
+        return task.sendRequestTime > time ? 0 : 2;
+    }
+
     private void checkReadTasks() {
         long time = SystemClock.elapsedRealtime();
         for (int a = 0, size = readTasks.size(); a < size; a++) {
             ReadTask task = readTasks.get(a);
-            if (task.sendRequestTime > time || (MeowSettings.manualRead() && !task.meowExplicit)) {
+            int action = meowReadTaskAction(task, time);
+            if (action == 0) {
                 continue;
             }
-            completeReadTask(task);
+            if (action == 2) {
+                completeReadTask(task);
+            }
             readTasks.remove(a);
             readTasksMap.remove(task.dialogId);
             a--;
@@ -12853,10 +12989,13 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         for (int a = 0, size = repliesReadTasks.size(); a < size; a++) {
             ReadTask task = repliesReadTasks.get(a);
-            if (task.sendRequestTime > time || (MeowSettings.manualRead() && !task.meowExplicit)) {
+            int action = meowReadTaskAction(task, time);
+            if (action == 0) {
                 continue;
             }
-            completeReadTask(task);
+            if (action == 2) {
+                completeReadTask(task);
+            }
             repliesReadTasks.remove(a);
             threadsReadTasksMap.remove(task.dialogId + "_" + task.replyId);
             a--;
@@ -12870,7 +13009,7 @@ public class MessagesController extends BaseController implements NotificationCe
         if (MeowSettings.manualRead()) {
             return;
         }
-        if (MeowSettings.randomReadDelay() && !MeowSettings.isGhostDialog(dialogId)) {
+        if (MeowSettings.randomReadDelay() && !MeowSettings.isGhostDialog(currentAccount, dialogId)) {
             return;
         }
         Utilities.stageQueue.postRunnable(() -> {
@@ -12929,10 +13068,14 @@ public class MessagesController extends BaseController implements NotificationCe
             return;
         }
         getMessagesStorage().resetMentionsCount(dialogId, topicId, 0);
-        // MeowGram ghost (#1) / manual read: local mention reset only.
-        if (MeowSettings.isGhostDialog(dialogId) || MeowSettings.manualRead()) {
+        // MeowGram P5/P16: mentions go through the central gate (incl. delay).
+        if (meowGateReadRequest(dialogId, () -> markMentionsAsReadServer(dialogId, topicId))) {
             return;
         }
+        markMentionsAsReadServer(dialogId, topicId);
+    }
+
+    private void markMentionsAsReadServer(long dialogId, long topicId) {
         TLRPC.TL_messages_readMentions req = new TLRPC.TL_messages_readMentions();
         req.peer = getInputPeer(dialogId);
         if (topicId != 0) {
@@ -13071,15 +13214,17 @@ public class MessagesController extends BaseController implements NotificationCe
                 // receipt is sent. Ghost chats never send at all
                 // (completeReadTask suppresses), so no delay is needed.
                 final boolean meowDelayRead = MeowSettings.randomReadDelay()
-                        && !MeowSettings.isGhostDialog(dialogId);
-                final boolean meowReadNow = readNow && !meowDelayRead;
+                        && !MeowSettings.isGhostDialog(currentAccount, dialogId);
+                final boolean meowReadNow = readNow && !meowDelayRead
+                        && !meowShouldSuppressRead(dialogId);
                 if (currentReadTask == null) {
                     currentReadTask = new ReadTask();
                     currentReadTask.dialogId = dialogId;
                     currentReadTask.replyId = threadId;
                     currentReadTask.monoForumPeerId = monoForumPeerId;
                     currentReadTask.sendRequestTime = SystemClock.elapsedRealtime()
-                            + (meowDelayRead ? 30000 + (long) (Math.random() * 150000) : 5000);
+                            + (meowDelayRead ? meowRandomReadDelayMillis() : 5000);
+                    currentReadTask.meowDelayApplied = meowDelayRead;
                     if (!meowReadNow) {
                         if (threadId != 0) {
                             threadsReadTasksMap.put(dialogId + "_" + threadId, currentReadTask);
@@ -13089,11 +13234,27 @@ public class MessagesController extends BaseController implements NotificationCe
                             readTasks.add(currentReadTask);
                         }
                     }
+                } else if (meowDelayRead) {
+                    // MeowGram P16: a newer message pushes the deadline out,
+                    // so it never gets an instant receipt from an old task.
+                    currentReadTask.sendRequestTime = SystemClock.elapsedRealtime() + meowRandomReadDelayMillis();
+                    currentReadTask.meowDelayApplied = true;
+                }
+                if (MeowSettings.manualRead()) {
+                    currentReadTask.meowHeldByManual = true;
                 }
                 currentReadTask.maxDate = maxDate;
                 currentReadTask.maxId = maxPositiveId;
                 if (meowReadNow) {
                     completeReadTask(currentReadTask);
+                    // Do not leave a completed task queued to fire again.
+                    if (threadId != 0) {
+                        threadsReadTasksMap.remove(dialogId + "_" + threadId);
+                        repliesReadTasks.remove(currentReadTask);
+                    } else {
+                        readTasksMap.remove(dialogId);
+                        readTasks.remove(currentReadTask);
+                    }
                 }
             });
         }
@@ -15888,70 +16049,109 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     protected void deleteMessagesByPush(long dialogId, ArrayList<Integer> ids, long channelId) {
-        // Meow fork anti-delete: keep the message locally, only mark it deleted.
-        meowHandleServerDeleted(channelId != 0 ? -channelId : dialogId, ids);
-    }
-
-    // Meow fork anti-delete: record server-side deletions and refresh the
-    // in-memory objects so the deleted marker shows immediately. The
-    // message itself is never removed from local storage.
-    private void meowHandleServerDeleted(long dialogId, ArrayList<Integer> ids) {
-        if (ids == null || ids.isEmpty()) {
+        if (MeowHistory.enabled()) {
+            // Meow fork anti-delete: keep the message locally, only mark it deleted.
+            meowHandleServerDeleted(channelId != 0 ? -channelId : dialogId, ids);
             return;
         }
-        for (Integer id : ids) {
-            if (id != null) {
-                MeowHistory.recordDeleted(currentAccount, dialogId, id);
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            AndroidUtilities.runOnUIThread(() -> {
+                getNotificationCenter().postNotificationName(NotificationCenter.messagesDeleted, ids, channelId, false);
+                if (channelId == 0) {
+                    for (int b = 0, size2 = ids.size(); b < size2; b++) {
+                        Integer id = ids.get(b);
+                        MessageObject obj = dialogMessagesByIds.get(id);
+                        if (obj != null) {
+                            obj.deleted = true;
+                        }
+                    }
+                } else {
+                    ArrayList<MessageObject> objs = dialogMessage.get(-channelId);
+                    if (objs != null) {
+                        for (int i = 0; i < objs.size(); ++i) {
+                            MessageObject obj = objs.get(i);
+                            for (int b = 0, size2 = ids.size(); b < size2; b++) {
+                                if (obj.getId() == ids.get(b)) {
+                                    obj.deleted = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            getMessagesStorage().deletePushMessages(dialogId, ids);
+            ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(dialogId, ids, false, true, 0, 0);
+            getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, channelId, ids, dialogIds);
+        });
+    }
+
+    /**
+     * Meow fork anti-delete (P14/P15): resolve the real dialog from the DB,
+     * record the deletion there (own outgoing skipped, counters fixed), then
+     * refresh in-memory objects so the deleted marker shows immediately.
+     * The message itself is never removed from local storage.
+     */
+    private static String meowMediaSignature(TLRPC.Message message) {
+        if (message == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        TLRPC.MessageMedia media = MessageObject.getMedia(message);
+        if (media != null) {
+            sb.append(media.getClass().getSimpleName());
+            if (media.document != null) sb.append(':').append(media.document.id);
+            if (media.photo != null) sb.append(':').append(media.photo.id);
+            if (media instanceof TLRPC.TL_messageMediaPoll && ((TLRPC.TL_messageMediaPoll) media).poll != null) sb.append(':').append(((TLRPC.TL_messageMediaPoll) media).poll.id);
+            if (media.webpage != null) sb.append(':').append(media.webpage.url);
+            if (media.geo != null) sb.append(':').append(media.geo.lat).append(',').append(media.geo._long);
+        }
+        if (message.entities != null) {
+            for (int i = 0; i < message.entities.size(); i++) {
+                TLRPC.MessageEntity entity = message.entities.get(i);
+                sb.append('|').append(entity.getClass().getSimpleName())
+                        .append(':').append(entity.offset).append(':').append(entity.length);
+                if (entity.url != null) sb.append(':').append(entity.url);
             }
         }
-        final ArrayList<Integer> idsFinal = new ArrayList<>(ids);
+        return sb.toString();
+    }
+
+    private void meowHandleServerDeleted(long dialogId, ArrayList<Integer> ids) {
+        if (ids == null || ids.isEmpty() || !MeowHistory.enabled()) {
+            return;
+        }
+        getMessagesStorage().meowRecordServerDeleted(dialogId, ids, this::meowRefreshDeletedMessages);
+    }
+
+    public void meowRefreshDeletedMessages(LongSparseArray<ArrayList<Integer>> byDialog) {
+        if (byDialog == null || byDialog.size() == 0) {
+            return;
+        }
         AndroidUtilities.runOnUIThread(() -> {
-            LongSparseArray<ArrayList<MessageObject>> byDialog = new LongSparseArray<>();
-            for (int d = 0, dsize = dialogMessage.size(); d < dsize; d++) {
-                long did = dialogMessage.keyAt(d);
-                if (dialogId != 0 && did != dialogId) {
-                    continue;
-                }
-                ArrayList<MessageObject> objs = dialogMessage.valueAt(d);
-                if (objs == null) {
-                    continue;
-                }
-                for (int i = 0; i < objs.size(); i++) {
-                    MessageObject obj = objs.get(i);
-                    if (obj != null && idsFinal.contains(obj.getId())) {
-                        MessageObject replacement = new MessageObject(currentAccount, obj.messageOwner, true, true);
-                        objs.set(i, replacement);
-                        if (dialogMessagesByIds.get(obj.getId()) == obj) {
-                            dialogMessagesByIds.put(obj.getId(), replacement);
-                        }
-                        ArrayList<MessageObject> arr = byDialog.get(did);
-                        if (arr == null) {
-                            arr = new ArrayList<>();
-                            byDialog.put(did, arr);
-                        }
-                        arr.add(replacement);
-                    }
-                }
-            }
-            if (byDialog.size() == 0 && dialogId == 0) {
-                for (Integer id : idsFinal) {
-                    MessageObject obj = dialogMessagesByIds.get(id);
-                    if (obj != null) {
-                        long did = obj.getDialogId();
-                        MeowHistory.recordDeleted(currentAccount, did, id);
-                        MessageObject replacement = new MessageObject(currentAccount, obj.messageOwner, true, true);
-                        dialogMessagesByIds.put(id, replacement);
-                        ArrayList<MessageObject> arr = byDialog.get(did);
-                        if (arr == null) {
-                            arr = new ArrayList<>();
-                            byDialog.put(did, arr);
-                        }
-                        arr.add(replacement);
-                    }
-                }
-            }
+            getNotificationsController().removeDeletedMessagesFromNotifications(byDialog, false);
             for (int d = 0, dsize = byDialog.size(); d < dsize; d++) {
-                getNotificationCenter().postNotificationName(NotificationCenter.replaceMessagesObjects, byDialog.keyAt(d), byDialog.valueAt(d), false);
+                long did = byDialog.keyAt(d);
+                ArrayList<Integer> ids = byDialog.valueAt(d);
+                ArrayList<MessageObject> objs = dialogMessage.get(did);
+                ArrayList<MessageObject> replaced = new ArrayList<>();
+                if (objs != null) {
+                    for (int i = 0; i < objs.size(); i++) {
+                        MessageObject obj = objs.get(i);
+                        if (obj != null && ids.contains(obj.getId()) && !obj.isOut()) {
+                            obj.messageOwner.unread = false;
+                            MessageObject replacement = new MessageObject(currentAccount, obj.messageOwner, true, true);
+                            objs.set(i, replacement);
+                            if (dialogMessagesByIds.get(obj.getId()) == obj) {
+                                dialogMessagesByIds.put(obj.getId(), replacement);
+                            }
+                            replaced.add(replacement);
+                        }
+                    }
+                }
+                if (!replaced.isEmpty()) {
+                    getNotificationCenter().postNotificationName(NotificationCenter.replaceMessagesObjects, did, replaced, false);
+                }
             }
             getNotificationCenter().postNotificationName(NotificationCenter.dialogsNeedReload);
         });
@@ -17186,8 +17386,20 @@ public class MessagesController extends BaseController implements NotificationCe
                 dialogs_read_outbox_max.put(dialogId, Math.max(value, update.max_id));
             } else if (baseUpdate instanceof TL_update.TL_updateDeleteMessages) {
                 TL_update.TL_updateDeleteMessages update = (TL_update.TL_updateDeleteMessages) baseUpdate;
-                // Meow fork anti-delete: keep + mark instead of deleting.
-                meowHandleServerDeleted(0, update.messages);
+                if (MeowHistory.enabled()) {
+                    // Meow fork anti-delete: keep + mark instead of deleting.
+                    meowHandleServerDeleted(0, update.messages);
+                } else {
+                    if (deletedMessages == null) {
+                        deletedMessages = new LongSparseArray<>();
+                    }
+                    ArrayList<Integer> arrayList = deletedMessages.get(0);
+                    if (arrayList == null) {
+                        arrayList = new ArrayList<>();
+                        deletedMessages.put(0, arrayList);
+                    }
+                    arrayList.addAll(update.messages);
+                }
             } else if (baseUpdate instanceof TL_update.TL_updateDeleteQuickReplyMessages) {
                 TL_update.TL_updateDeleteQuickReplyMessages update = (TL_update.TL_updateDeleteQuickReplyMessages) baseUpdate;
                 if (deletedQuickReplyMessages == null) {
@@ -17709,8 +17921,21 @@ public class MessagesController extends BaseController implements NotificationCe
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d(baseUpdate + " channelId = " + update.channel_id);
                 }
-                // Meow fork anti-delete: keep + mark instead of deleting.
-                meowHandleServerDeleted(-update.channel_id, update.messages);
+                if (MeowHistory.enabled()) {
+                    // Meow fork anti-delete: keep + mark instead of deleting.
+                    meowHandleServerDeleted(-update.channel_id, update.messages);
+                } else {
+                    if (deletedMessages == null) {
+                        deletedMessages = new LongSparseArray<>();
+                    }
+                    long dialogId = -update.channel_id;
+                    ArrayList<Integer> arrayList = deletedMessages.get(dialogId);
+                    if (arrayList == null) {
+                        arrayList = new ArrayList<>();
+                        deletedMessages.put(dialogId, arrayList);
+                    }
+                    arrayList.addAll(update.messages);
+                }
             } else if (baseUpdate instanceof TL_update.TL_updateChannel) {
                 if (BuildVars.LOGS_ENABLED) {
                     TL_update.TL_updateChannel update = (TL_update.TL_updateChannel) baseUpdate;
@@ -17863,31 +18088,38 @@ public class MessagesController extends BaseController implements NotificationCe
                 });
 
                 // Meow fork anti-edit: save the previous version before it is overwritten.
-                if (!message.out) {
-                    String meowOldText = null;
+                if (!message.out && MeowHistory.enabled()) {
+                    TLRPC.Message meowOldMessage = null;
                     ArrayList<MessageObject> meowObjs = dialogMessage.get(message.dialog_id);
                     if (meowObjs != null) {
                         for (int i = 0; i < meowObjs.size(); i++) {
                             if (meowObjs.get(i) != null && meowObjs.get(i).getId() == message.id) {
-                                meowOldText = meowObjs.get(i).messageOwner.message;
+                                meowOldMessage = meowObjs.get(i).messageOwner;
                                 break;
                             }
                         }
                     }
-                    if (meowOldText == null) {
+                    if (meowOldMessage == null) {
                         MessageObject meowObj = dialogMessagesByIds.get(message.id);
                         if (meowObj != null && meowObj.getDialogId() == message.dialog_id) {
-                            meowOldText = meowObj.messageOwner.message;
+                            meowOldMessage = meowObj.messageOwner;
                         }
                     }
-                    if (meowOldText == null) {
-                        TLRPC.Message meowStored = getMessagesStorage().getMessage(message.dialog_id, message.id);
-                        if (meowStored != null) {
-                            meowOldText = meowStored.message;
-                        }
+                    if (meowOldMessage == null) {
+                        meowOldMessage = getMessagesStorage().getMessage(message.dialog_id, message.id);
                     }
-                    if (meowOldText != null) {
-                        MeowHistory.recordEdit(currentAccount, message.dialog_id, message.id, meowOldText, message.message);
+                    if (meowOldMessage != null) {
+                        String meowOldText = meowOldMessage.message;
+                        boolean meowTextChanged = meowOldText != null
+                                && !MeowHistory.strip(meowOldText).equals(MeowHistory.strip(message.message));
+                        if (meowTextChanged) {
+                            MeowHistory.recordEdit(currentAccount, message.dialog_id, message.id, meowOldText, message.message);
+                        } else if (!meowMediaSignature(meowOldMessage).equals(meowMediaSignature(message))) {
+                            // P32: media/entities/poll changed without a text change.
+                            String version = meowOldText != null && !meowOldText.isEmpty()
+                                    ? meowOldText : "[המדיה או הקישורים בהודעה הוחלפו]";
+                            MeowHistory.recordVersion(currentAccount, message.dialog_id, message.id, version);
+                        }
                     }
                 }
 
@@ -19602,18 +19834,20 @@ public class MessagesController extends BaseController implements NotificationCe
                 }
             }
             if (clearHistoryMessagesFinal != null) {
-                for (int a = 0, size = clearHistoryMessagesFinal.size(); a < size; a++) {
-                    long key = clearHistoryMessagesFinal.keyAt(a);
-                    int id = clearHistoryMessagesFinal.valueAt(a);
-                    long did = -key;
-                    getNotificationCenter().postNotificationName(NotificationCenter.historyCleared, did, id);
-                    ArrayList<MessageObject> objs = dialogMessage.get(did);
-                    if (objs != null) {
-                        for (int i = 0; i < objs.size(); ++i) {
-                            MessageObject obj = objs.get(i);
-                            if (obj != null && obj.getId() <= id) {
-                                obj.deleted = true;
-                                break;
+                if (!MeowHistory.enabled()) {
+                    for (int a = 0, size = clearHistoryMessagesFinal.size(); a < size; a++) {
+                        long key = clearHistoryMessagesFinal.keyAt(a);
+                        int id = clearHistoryMessagesFinal.valueAt(a);
+                        long did = -key;
+                        getNotificationCenter().postNotificationName(NotificationCenter.historyCleared, did, id);
+                        ArrayList<MessageObject> objs = dialogMessage.get(did);
+                        if (objs != null) {
+                            for (int i = 0; i < objs.size(); ++i) {
+                                MessageObject obj = objs.get(i);
+                                if (obj != null && obj.getId() <= id) {
+                                    obj.deleted = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -19694,10 +19928,15 @@ public class MessagesController extends BaseController implements NotificationCe
             for (int a = 0, size = clearHistoryMessages.size(); a < size; a++) {
                 long key = clearHistoryMessages.keyAt(a);
                 int id = clearHistoryMessages.valueAt(a);
-                getMessagesStorage().getStorageQueue().postRunnable(() -> {
-                    ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, id, false, true);
-                    getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, new ArrayList<>(), dialogIds);
-                });
+                if (MeowHistory.enabled()) {
+                    // MeowGram P15: history-clear keeps messages, marked deleted.
+                    getMessagesStorage().meowRecordServerDeletedUpTo(key, id, this::meowRefreshDeletedMessages);
+                } else {
+                    getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                        ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, id, false, true);
+                        getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, new ArrayList<>(), dialogIds);
+                    });
+                }
             }
         }
         if (tasks != null) {
@@ -20017,6 +20256,14 @@ public class MessagesController extends BaseController implements NotificationCe
             topicsController.markAllReactionsAsRead(-dialogId, topicId);
         }
         getMessagesStorage().updateUnreadReactionsCount(dialogId, topicId, 0);
+        // MeowGram P5/P16: reaction read receipts go through the central gate.
+        if (!meowGateReadRequest(dialogId, () -> markReactionsAsReadServer(dialogId, topicId))) {
+            markReactionsAsReadServer(dialogId, topicId);
+        }
+        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
+    }
+
+    private void markReactionsAsReadServer(long dialogId, long topicId) {
         TLRPC.TL_messages_readReactions req = new TLRPC.TL_messages_readReactions();
         req.peer = getInputPeer(dialogId);
 
@@ -20032,7 +20279,6 @@ public class MessagesController extends BaseController implements NotificationCe
         getConnectionsManager().sendRequest(req, (response, error) -> {
 
         });
-        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
     }
 
     public void markPollVotesAsRead(long dialogId, long topicId) {
@@ -20048,6 +20294,14 @@ public class MessagesController extends BaseController implements NotificationCe
             topicsController.markAllPollVotesAsRead(-dialogId, topicId);
         }
         getMessagesStorage().updateUnreadPollVotesCount(dialogId, topicId, 0);
+        // MeowGram P5/P16: poll-vote read receipts go through the central gate.
+        if (!meowGateReadRequest(dialogId, () -> markPollVotesAsReadServer(dialogId, topicId))) {
+            markPollVotesAsReadServer(dialogId, topicId);
+        }
+        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
+    }
+
+    private void markPollVotesAsReadServer(long dialogId, long topicId) {
         TLRPC.TL_messages_readPollVotes req = new TLRPC.TL_messages_readPollVotes();
         req.peer = getInputPeer(dialogId);
 
@@ -20061,10 +20315,14 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         }
         getConnectionsManager().sendRequest(req, (response, error) -> {});
-        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, UPDATE_MASK_REACTIONS_READ);
     }
 
     public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {
+        // MeowGram P5: fetching sponsored posts reveals the channel was opened.
+        if (MeowSettings.isGhostDialog(currentAccount, dialogId)
+                || (MeowSettings.channelNoViews() && meowIsBroadcastDialog(dialogId))) {
+            return null;
+        }
         SponsoredMessagesInfo info = sponsoredMessages.get(dialogId);
         if (info != null && (info.loading || Math.abs(SystemClock.elapsedRealtime() - info.loadTime) <= 5 * 60 * 1000)) {
             return info;

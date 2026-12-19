@@ -536,8 +536,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
     private SearchViewPager searchViewPager;
     // MeowGram (#8 emergency code, #9 chat lock)
     private static final int MEOW_CHAT_LOCK_REQUEST = 0x4D47;
-    private boolean meowEmergencyActive;
-    private TextView meowEmergencyView;
+    // Static latch: rotation / fragment recreation must not reveal the chats.
+    // Cleared only when the app process ends, as explained in MeowGram settings.
+    private static volatile boolean meowEmergencyActive;
+    private LinearLayout meowEmergencyView;
+    private TextView meowEmergencyTitle;
+    private TextView meowEmergencySubtitle;
     private boolean meowChatLockBypass;
     private boolean meowChatLockPromptShowing;
     private Runnable meowPendingUnlock;
@@ -3342,6 +3346,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                     return;
                 }
                 if (MeowSettings.emergencyEnabled() && MeowSettings.hasEmergencyCode()
+                        && (MeowSettings.hasLegacyEmergencyCode()
+                            || text.trim().length() >= MeowSettings.EMERGENCY_CODE_MIN_LENGTH)
                         && MeowSettings.checkEmergencyCode(text)) {
                     meowActivateEmergency();
                     return;
@@ -7916,23 +7922,46 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
     private void meowShowEmergencyOverlay() {
         try {
-            if (fragmentView instanceof ViewGroup
-                    && (meowEmergencyView == null || meowEmergencyView.getParent() != fragmentView)) {
+            if (!(fragmentView instanceof ViewGroup)) {
+                return;
+            }
+            if (meowEmergencyView == null || meowEmergencyView.getParent() != fragmentView) {
                 if (meowEmergencyView != null && meowEmergencyView.getParent() instanceof ViewGroup) {
                     ((ViewGroup) meowEmergencyView.getParent()).removeView(meowEmergencyView);
                 }
-                TextView textView = new TextView(getContext());
-                textView.setText("אין צ׳אטים");
-                textView.setGravity(Gravity.CENTER);
-                textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-                textView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-                textView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
-                textView.setClickable(true);
-                textView.setFocusable(true);
-                ((ViewGroup) fragmentView).addView(textView,
+                LinearLayout overlay = new LinearLayout(getContext());
+                overlay.setOrientation(LinearLayout.VERTICAL);
+                overlay.setGravity(Gravity.CENTER);
+                overlay.setClickable(true);
+                overlay.setFocusable(true);
+                overlay.setContentDescription("אין צ׳אטים");
+                TextView title = new TextView(getContext());
+                title.setText("אין צ׳אטים");
+                title.setGravity(Gravity.CENTER);
+                title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+                overlay.addView(title, LayoutHelper.createLinear(
+                        LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                TextView subtitle = new TextView(getContext());
+                subtitle.setText("אין כאן שיחות עדיין");
+                subtitle.setGravity(Gravity.CENTER);
+                subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                overlay.addView(subtitle, LayoutHelper.createLinear(
+                        LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 0));
+                meowEmergencyView = overlay;
+                meowEmergencyTitle = title;
+                meowEmergencySubtitle = subtitle;
+                ((ViewGroup) fragmentView).addView(overlay,
                         LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-                meowEmergencyView = textView;
             }
+            // Refresh theme colors every time (theme may have changed since creation).
+            meowEmergencyView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            if (meowEmergencyTitle != null) {
+                meowEmergencyTitle.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            }
+            if (meowEmergencySubtitle != null) {
+                meowEmergencySubtitle.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+            }
+            meowEmergencyView.bringToFront();
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -7962,6 +7991,16 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
                                 @Override
                                 public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
                                     meowChatLockPromptShowing = false;
+                                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                                            && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                                            && errorCode != BiometricPrompt.ERROR_CANCELED) {
+                                        Toast.makeText(activity, "האימות נכשל, הצ׳אט לא נפתח", Toast.LENGTH_LONG).show();
+                                    }
+                                }
+
+                                @Override
+                                public void onAuthenticationFailed() {
+                                    Toast.makeText(activity, "האימות לא הצליח, נסה שוב", Toast.LENGTH_SHORT).show();
                                 }
 
                                 @Override
@@ -8010,6 +8049,8 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             meowPendingUnlock = null;
             if (resultCode == Activity.RESULT_OK && pending != null) {
                 pending.run();
+            } else if (pending != null && getParentActivity() != null) {
+                Toast.makeText(getParentActivity(), "האימות נכשל, הצ׳אט לא נפתח", Toast.LENGTH_LONG).show();
             }
             return;
         }
@@ -8160,13 +8201,17 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
 
         // MeowGram chat lock (#9): authenticate before opening the chat.
         if (!onlySelect && !meowChatLockBypass && MeowSettings.chatLockEnabled()
-                && MeowSettings.isLockedDialog(dialogId)) {
+                && MeowSettings.isLockedDialog(currentAccount, dialogId)) {
             final View meowView = view;
             final int meowPosition = position;
             final RecyclerListView.Adapter meowAdapter = adapter;
             final float meowX = x;
             final float meowY = y;
+            final long meowDialogId = dialogId;
             meowRequestChatUnlock(() -> {
+                // Let ChatActivity's own gate know this account+chat was
+                // just authenticated, so it does not prompt a second time.
+                ChatActivity.meowMarkChatUnlocked(currentAccount, meowDialogId);
                 meowChatLockBypass = true;
                 try {
                     onItemClick(meowView, meowPosition, meowAdapter, meowX, meowY);
@@ -8470,7 +8515,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             DialogCell cell = (DialogCell) view;
             // MeowGram chat lock (#9): no peek preview for locked chats.
             if (cell.isPointInsideAvatar(x, y)
-                    && !(MeowSettings.chatLockEnabled() && MeowSettings.isLockedDialog(cell.getDialogId()))) {
+                    && !(MeowSettings.chatLockEnabled() && MeowSettings.isLockedDialog(currentAccount, cell.getDialogId()))) {
                 return showChatPreview(cell);
             }
         }
@@ -8650,6 +8695,12 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             return false;
         }
         long dialogId = cell.getDialogId();
+        // MeowGram chat lock: no peek preview for locked chats, from any
+        // caller (list long-press or search preview delegate).
+        if (MeowSettings.chatLockEnabled()
+                && MeowSettings.isLockedDialog(currentAccount, dialogId)) {
+            return false;
+        }
         Bundle args = new Bundle();
         int message_id = cell.getMessageId();
         if (DialogObject.isEncryptedDialog(dialogId)) {
@@ -9940,6 +9991,109 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             getMessagesController().markMentionsAsRead(did, 0);
             getMessagesController().markDialogAsRead(did, dialog.top_message, dialog.top_message, dialog.last_message_date, false, 0, 0, true, 0);
         }
+    }
+
+    // MeowGram "mark all as read": confirmation with a count first (read
+    // receipts cannot be unsent), mentions/reactions/polls/topics included,
+    // unread_mark without a top message cleared explicitly, summary toast.
+    private void meowMarkAllAsRead() {
+        if (getParentActivity() == null) {
+            return;
+        }
+        // Copy first: getAllDialogs() is the live list and can change under us.
+        ArrayList<TLRPC.Dialog> all = new ArrayList<>(getMessagesController().getAllDialogs());
+        ArrayList<TLRPC.Dialog> unread = new ArrayList<>();
+        int ghostCount = 0;
+        for (TLRPC.Dialog dialog : all) {
+            if (dialog == null || dialog instanceof TLRPC.TL_dialogFolder || dialog.id == 0) {
+                continue;
+            }
+            boolean hasUnread = dialog.unread_count > 0 || dialog.unread_mark
+                    || dialog.unread_mentions_count > 0
+                    || dialog.unread_reactions_count > 0
+                    || dialog.unread_poll_votes_count > 0;
+            if (!hasUnread && getMessagesController().isForum(dialog.id)) {
+                ArrayList<TLRPC.TL_forumTopic> topics =
+                        getMessagesController().getTopicsController().getTopics(-dialog.id);
+                if (topics != null) {
+                    for (TLRPC.TL_forumTopic topic : topics) {
+                        if (topic != null && (topic.unread_count > 0
+                                || topic.unread_mentions_count > 0
+                                || topic.unread_reactions_count > 0)) {
+                            hasUnread = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (hasUnread) {
+                unread.add(dialog);
+                if (MeowSettings.isGhostDialog(currentAccount, dialog.id)) {
+                    ghostCount++;
+                }
+            }
+        }
+        if (unread.isEmpty()) {
+            Toast.makeText(getParentActivity(), "אין צ׳אטים שלא נקראו", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        message.append("לסמן ").append(unread.size()).append(" צ׳אטים כנקראים?")
+                .append("\nיישלחו אישורי קריאה לצדדים האחרים, ואי אפשר לבטל את זה.")
+                .append("\nמדובר בצ׳אטים הטעונים בחשבון הנוכחי בלבד.");
+        if (ghostCount > 0) {
+            message.append("\n").append(ghostCount)
+                    .append(" מהם צ׳אטי רפאים: הם ייראו נקראים כאן, אבל לא יישלח להם אישור קריאה.");
+        }
+        if (MeowSettings.manualRead()) {
+            message.append("\n״נקרא ידני״ דלוק: זה סימון מפורש שלך, אבל ייתכן שהאישורים יישלחו רק לפי כללי המצב הידני.");
+        }
+        if (MeowSettings.randomReadDelay()) {
+            message.append("\nעיכוב קריאה אקראי דלוק: אישורי הקריאה עלולים להישלח רק אחרי עיכוב של עד כ־3 דקות.");
+        }
+        final int ghosts = ghostCount;
+        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+        builder.setTitle("סמן הכל כנקרא");
+        builder.setMessage(message.toString());
+        builder.setPositiveButton("סמן הכל", (dialog, which) -> {
+            // Capture reaction/poll flags before markDialogsAsRead resets counters.
+            ArrayList<Long> reactionDialogs = new ArrayList<>();
+            ArrayList<Long> pollDialogs = new ArrayList<>();
+            ArrayList<TLRPC.Dialog> regular = new ArrayList<>();
+            int clearedMarks = 0;
+            for (TLRPC.Dialog d : unread) {
+                if (d.unread_reactions_count > 0) reactionDialogs.add(d.id);
+                if (d.unread_poll_votes_count > 0) pollDialogs.add(d.id);
+                if (d.unread_mark && d.top_message == 0 && d.unread_count == 0) {
+                    // No top message: markDialogAsRead returns early and would
+                    // leave the mark forever; clear it directly.
+                    getMessagesStorage().setDialogUnread(d.id, false);
+                    d.unread_mark = false;
+                    clearedMarks++;
+                } else {
+                    regular.add(d);
+                }
+            }
+            if (!regular.isEmpty()) {
+                markDialogsAsRead(regular);
+            }
+            for (long did : reactionDialogs) {
+                getMessagesController().markReactionsAsRead(did, 0);
+            }
+            for (long did : pollDialogs) {
+                getMessagesController().markPollVotesAsRead(did, 0);
+            }
+            StringBuilder summary = new StringBuilder("סומנו " + unread.size() + " צ׳אטים כנקראים");
+            if (ghosts > 0) {
+                summary.append(" (").append(ghosts).append(" רפאים בלי אישור קריאה)");
+            }
+            if (MeowSettings.randomReadDelay()) {
+                summary.append(" · האישורים עלולים להתעכב עד כ־3 דקות");
+            }
+            Toast.makeText(getParentActivity(), summary.toString(), Toast.LENGTH_LONG).show();
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
     }
 
     private void performDeleteOrClearDialogAction(int action, long selectedDialog, TLRPC.Chat chat, boolean isBot, boolean revoke) {
@@ -13808,18 +13962,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
         });
         io.addGap();
         // MeowGram: mark every chat as read from the three-dots menu
-        io.add(R.drawable.msg_markread, "סמן הכל כנקרא", () -> {
-            ArrayList<TLRPC.Dialog> unread = new ArrayList<>();
-            for (TLRPC.Dialog dialog : getMessagesController().getAllDialogs()) {
-                if (dialog != null && !(dialog instanceof TLRPC.TL_dialogFolder)
-                        && (dialog.unread_count > 0 || dialog.unread_mark)) {
-                    unread.add(dialog);
-                }
-            }
-            if (!unread.isEmpty()) {
-                markDialogsAsRead(unread);
-            }
-        });
+        io.add(R.drawable.msg_markread, "סמן הכל כנקרא", this::meowMarkAllAsRead);
         io.add(R.drawable.msg_contacts, getString(R.string.Contacts), () -> {
             presentFragment(new ContactsActivity(null));
         });

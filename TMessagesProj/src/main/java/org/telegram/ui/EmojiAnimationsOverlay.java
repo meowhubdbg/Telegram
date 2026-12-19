@@ -883,6 +883,13 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
         if (lastTappedMsgId == 0) {
             return;
         }
+        // MeowGram P19: emoji interaction is a setTyping request; respect
+        // typing-hidden / ghost chats.
+        if (org.telegram.messenger.MeowSettings.isTypingHiddenDialog(currentAccount, dialogId)
+                || org.telegram.messenger.MeowSettings.isGhostDialog(currentAccount, dialogId)) {
+            clearSendingInfo();
+            return;
+        }
         TLRPC.TL_sendMessageEmojiInteraction interaction = new TLRPC.TL_sendMessageEmojiInteraction();
         interaction.msg_id = lastTappedMsgId;
         interaction.emoticon = lastTappedEmoji;

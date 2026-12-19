@@ -680,6 +680,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private int usernameRow;
     private int meowIdRow;
     private int meowInviteRow;
+    private boolean meowInviteCreating;
     private int notificationsDividerRow;
     private int notificationsRow;
     private int bizHoursRow;
@@ -4922,38 +4923,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else if (position == addMemberRow) {
                 openAddMember();
             } else if (position == meowIdRow) {
-                String meowIdText;
-                if (userId != 0) {
-                    meowIdText = String.valueOf(userId);
-                } else if (currentChat != null && (currentChat.megagroup || currentChat.broadcast)) {
-                    meowIdText = "-100" + chatId;
-                } else {
-                    meowIdText = "-" + chatId;
-                }
-                if (AndroidUtilities.addToClipboard(meowIdText)) {
-                    BulletinFactory.of(ProfileActivity.this).createCopyBulletin("המזהה הועתק").show();
-                }
+                copyMeowId();
             } else if (position == meowInviteRow) {
-                TLRPC.TL_messages_exportChatInvite meowReq = new TLRPC.TL_messages_exportChatInvite();
-                meowReq.peer = getMessagesController().getInputPeer(-chatId);
-                meowReq.legacy_revoke_permanent = false;
-                meowReq.flags |= 2;
-                meowReq.usage_limit = 1;
-                meowReq.title = "MeowGram חד־פעמי";
-                meowReq.flags |= 16;
-                getConnectionsManager().sendRequest(meowReq, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                    if (error == null && response instanceof TLRPC.TL_chatInviteExported) {
-                        String link = ((TLRPC.TL_chatInviteExported) response).link;
-                        AndroidUtilities.addToClipboard(link);
-                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
-                        builder.setTitle("קישור הזמנה חד־פעמי");
-                        builder.setMessage(link + "\n\nהקישור הועתק. תקף לשימוש אחד בלבד.");
-                        builder.setPositiveButton("הבנתי", null);
-                        showDialog(builder.create());
-                    } else {
-                        BulletinFactory.of(ProfileActivity.this).createErrorBulletin("לא הצלחתי ליצור קישור").show();
-                    }
-                }));
+                createMeowOneTimeInvite();
             } else if (position == usernameRow) {
                 processOnClickOrPress(position, view, x, y);
             } else if (position == linkedCommunityRow) {
@@ -11813,14 +11785,14 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         noteRow = rowCount++;
                     }
                 }
+                if (org.telegram.messenger.MeowSettings.devMode()) {
+                    meowIdRow = rowCount++;
+                }
                 if (actionsView == null && userId != getUserConfig().getClientUserId()) {
                     notificationsRow = rowCount++;
                 }
                 if (isBot && user != null && user.bot_has_main_app) {
                     botAppRow = rowCount++;
-                }
-                if (org.telegram.messenger.MeowSettings.devMode()) {
-                    meowIdRow = rowCount++;
                 }
                 infoEndRow = rowCount - 1;
                 infoSectionRow = rowCount++;
@@ -11973,18 +11945,18 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     emptyRow = rowCount++;
                 }
             }
-            if (actionsView == null) {
-                if (infoHeaderRow != -1) {
-                    notificationsDividerRow = rowCount++;
-                }
-                notificationsRow = rowCount++;
-            }
             if (org.telegram.messenger.MeowSettings.devMode()) {
                 meowIdRow = rowCount++;
             }
             if (org.telegram.messenger.MeowSettings.oneTimeInvite() && currentChat != null
                     && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_INVITE)) {
                 meowInviteRow = rowCount++;
+            }
+            if (actionsView == null) {
+                if (infoHeaderRow != -1) {
+                    notificationsDividerRow = rowCount++;
+                }
+                notificationsRow = rowCount++;
             }
             if (rowCount > 0) {
                 infoSectionRow = rowCount++;
@@ -14396,17 +14368,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             containsGift = !myProfile && today && !getMessagesController().premiumPurchaseBlocked();
                         }
                     } else if (position == meowIdRow) {
-                        String meowIdText;
-                        if (userId != 0) {
-                            meowIdText = String.valueOf(userId);
-                        } else if (currentChat != null && (currentChat.megagroup || currentChat.broadcast)) {
-                            meowIdText = "-100" + chatId;
-                        } else {
-                            meowIdText = "-" + chatId;
-                        }
-                        detailCell.setTextAndValue(meowIdText, "מזהה (מצב מפתח) — לחץ להעתקה", false);
+                        // LTR isolate keeps the leading minus on the correct side in RTL.
+                        detailCell.setTextAndValue("\u2066" + meowIdText() + "\u2069", "מזהה — לחץ להעתקה", false);
                     } else if (position == meowInviteRow) {
-                        detailCell.setTextAndValue("צור קישור הזמנה חד־פעמי", "תקף לשימוש אחד בלבד", false);
+                        detailCell.setTextAndValue("צור קישור הזמנה חד־פעמי", meowInviteCreating ? "יוצר קישור…" : "תקף לשימוש אחד בלבד", false);
                     } else if (position == phoneRow) {
                         String text;
                         TLRPC.User user = getMessagesController().getUser(userId);
@@ -14548,7 +14513,23 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         detailCell.setTextAndValue(text, value, true);
                         detailCell.setContentDescriptionValueFirst(true);
                     }
-                    if (containsGift) {
+                    if (position == meowIdRow || position == meowInviteRow) {
+                        Drawable drawable = ContextCompat.getDrawable(detailCell.getContext(),
+                                position == meowIdRow ? R.drawable.msg_copy : R.drawable.msg_link);
+                        if (drawable != null) {
+                            drawable = drawable.mutate();
+                            drawable.setColorFilter(new PorterDuffColorFilter(
+                                    getThemedColor(Theme.key_windowBackgroundWhiteBlueText), PorterDuff.Mode.SRC_IN));
+                        }
+                        detailCell.setImage(drawable, position == meowIdRow ? "העתק מזהה" : "צור קישור הזמנה חד־פעמי");
+                        detailCell.setImageClickListener(v -> {
+                            if (position == meowIdRow) {
+                                copyMeowId();
+                            } else {
+                                createMeowOneTimeInvite();
+                            }
+                        });
+                    } else if (containsGift) {
                         Drawable drawable = ContextCompat.getDrawable(detailCell.getContext(), R.drawable.msg_input_gift);
                         drawable.setColorFilter(new PorterDuffColorFilter(dontApplyPeerColor(getContentColor(Theme.key_switch2TrackChecked), false), PorterDuff.Mode.MULTIPLY));
                         giftRowIconDrawable = drawable;
@@ -16421,6 +16402,81 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 layoutManager.scrollToPositionWithOffset(sharedMediaRow, -listView.getPaddingTop());
             }
         }
+    }
+
+    private String meowIdText() {
+        if (userId != 0) {
+            return String.valueOf(userId);
+        } else if (currentChat != null && (currentChat.megagroup || currentChat.broadcast)) {
+            return "-100" + chatId;
+        } else {
+            return "-" + chatId;
+        }
+    }
+
+    private void copyMeowId() {
+        if (AndroidUtilities.addToClipboard(meowIdText())) {
+            BulletinFactory.of(ProfileActivity.this).createCopyBulletin("המזהה הועתק").show();
+        } else {
+            BulletinFactory.of(ProfileActivity.this).createErrorBulletin("לא הצלחתי להעתיק את המזהה").show();
+        }
+    }
+
+    private void createMeowOneTimeInvite() {
+        if (meowInviteCreating || getParentActivity() == null) {
+            return;
+        }
+        meowInviteCreating = true;
+        final AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
+        progressDialog.setCanCancel(false);
+        showDialog(progressDialog);
+        TLRPC.TL_messages_exportChatInvite meowReq = new TLRPC.TL_messages_exportChatInvite();
+        meowReq.peer = getMessagesController().getInputPeer(-chatId);
+        meowReq.legacy_revoke_permanent = false;
+        meowReq.flags |= 2;
+        meowReq.usage_limit = 1;
+        // Neutral title: visible to other admins in the invite-links list.
+        meowReq.title = "קישור חד־פעמי";
+        meowReq.flags |= 16;
+        getConnectionsManager().sendRequest(meowReq, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            meowInviteCreating = false;
+            try {
+                progressDialog.dismiss();
+            } catch (Throwable ignore) {
+            }
+            if (error == null && response instanceof TLRPC.TL_chatInviteExported) {
+                String link = ((TLRPC.TL_chatInviteExported) response).link;
+                boolean copied = AndroidUtilities.addToClipboard(link);
+                AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), resourcesProvider);
+                builder.setTitle("קישור הזמנה חד־פעמי");
+                builder.setMessage(link + "\n\n" + (copied
+                        ? "הקישור הועתק. תקף לשימוש אחד בלבד."
+                        : "לא הצלחתי להעתיק אוטומטית. תקף לשימוש אחד בלבד."));
+                if (!copied) {
+                    builder.setNeutralButton("העתק", (dialog, which) -> {
+                        if (AndroidUtilities.addToClipboard(link)) {
+                            BulletinFactory.of(ProfileActivity.this).createCopyBulletin("הקישור הועתק").show();
+                        } else {
+                            BulletinFactory.of(ProfileActivity.this).createErrorBulletin("לא הצלחתי להעתיק").show();
+                        }
+                    });
+                }
+                builder.setPositiveButton("שתף", (dialog, which) -> {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_SEND);
+                        intent.setType("text/plain");
+                        intent.putExtra(Intent.EXTRA_TEXT, link);
+                        getParentActivity().startActivity(Intent.createChooser(intent, "שיתוף קישור הזמנה"));
+                    } catch (Exception e) {
+                        BulletinFactory.of(ProfileActivity.this).createErrorBulletin("לא הצלחתי לפתוח שיתוף").show();
+                    }
+                });
+                builder.setNegativeButton("סגור", null);
+                showDialog(builder.create());
+            } else {
+                BulletinFactory.of(ProfileActivity.this).createErrorBulletin("לא הצלחתי ליצור קישור").show();
+            }
+        }));
     }
 
     private void onTextDetailCellImageClicked(View view) {

@@ -726,8 +726,10 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
     }
 
     public void loadRecentSearch() {
-        // MeowGram incognito search (#10): do not load recent searches.
+        // MeowGram incognito search (#10): do not load recent searches, and
+        // delete history recorded before the toggle was enabled (P29).
         if (MeowSettings.incognitoSearch()) {
+            clearRecentSearch(currentAccount);
             return;
         }
         if (dialogsType == DialogsActivity.DIALOGS_TYPE_BOT_REQUEST_PEER) {
@@ -894,6 +896,7 @@ public class DialogsSearchAdapter extends RecyclerListView.SelectionAdapter {
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
             try {
                 MessagesStorage.getInstance(currentAccount).getDatabase().executeFast("DELETE FROM search_recent WHERE 1").stepThis().dispose();
+                MessagesStorage.getInstance(currentAccount).getDatabase().executeFast("DELETE FROM hashtag_recent_v2 WHERE 1").stepThis().dispose();
             } catch (Exception e) {
                 FileLog.e(e);
             }

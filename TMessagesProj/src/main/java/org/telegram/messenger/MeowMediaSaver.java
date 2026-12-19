@@ -23,6 +23,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
 
 /**
  * MeowGram: save view-once / restricted media to the system gallery
@@ -37,12 +38,40 @@ public class MeowMediaSaver {
         save(context, currentAccount, messageObject, null);
     }
 
-    /** Auto-save on open: only the first time per message, never duplicates. */
+    // In-flight auto-saves, so a second open does not start a duplicate
+    // while the first is still downloading (P3).
+    private static final HashSet<String> pendingAutoSaves = new HashSet<>();
+
+    /**
+     * Auto-save on open: only the first successful save per message.
+     * MeowGram P3: the "saved" flag is written only after the copy to the
+     * gallery actually succeeded, so a failed download can be retried on the
+     * next open instead of being lost forever. Own (outgoing) and non
+     * view-once media are never auto-saved (P23).
+     */
     public static synchronized void saveOnce(final Context context, final int currentAccount, final MessageObject messageObject) {
-        if (messageObject == null) return;
-        if (MeowSettings.wasAutoSaved(messageObject.getDialogId(), messageObject.getId())) return;
-        MeowSettings.markAutoSaved(messageObject.getDialogId(), messageObject.getId());
-        save(context, currentAccount, messageObject, null);
+        if (messageObject == null || messageObject.isOut()) return;
+        if (!messageObject.isSecretMediaRaw() && !messageObject.isVoiceOnceRaw()
+                && !messageObject.isRoundOnceRaw()) {
+            return;
+        }
+        final long dialogId = messageObject.getDialogId();
+        final int messageId = messageObject.getId();
+        if (MeowSettings.wasAutoSaved(currentAccount, dialogId, messageId)) return;
+        final String key = currentAccount + ":" + dialogId + ":" + messageId;
+        if (!pendingAutoSaves.add(key)) return;
+        saveInternal(context, currentAccount, messageObject, null, success -> {
+            synchronized (MeowMediaSaver.class) {
+                pendingAutoSaves.remove(key);
+            }
+            if (success) {
+                MeowSettings.markAutoSaved(currentAccount, dialogId, messageId);
+            }
+        });
+    }
+
+    private interface SaveCallback {
+        void onResult(boolean success);
     }
 
     // Pending save-as request, completed in onSaveAsResult.
@@ -114,7 +143,9 @@ public class MeowMediaSaver {
                 }
             } catch (Exception e) {
                 FileLog.e(e);
-                result = "השמירה נכשלה: " + e.getClass().getSimpleName();
+                result = e.getMessage() != null && e.getMessage().startsWith("השמירה")
+                        ? e.getMessage()
+                        : "השמירה נכשלה. נסה לפתוח את המדיה קודם ואז לשמור שוב";
             }
             final String message = result;
             AndroidUtilities.runOnUIThread(() ->
@@ -123,13 +154,45 @@ public class MeowMediaSaver {
     }
 
     private static File waitForSource(int currentAccount, MessageObject messageObject, File source) throws Exception {
-        File file = source;
+        // MeowGram P3: a file that merely exists may still be downloading.
+        // Require the size to be stable across two checks (findSource also
+        // rejects files FileLoader still reports as loading / undersized).
         long deadline = System.currentTimeMillis() + 180_000;
-        while (file == null && System.currentTimeMillis() < deadline) {
-            Thread.sleep(1000);
+        File file = source != null && isCompleteSource(currentAccount, messageObject, source) ? source : null;
+        while (System.currentTimeMillis() < deadline) {
+            if (file == null) {
+                Thread.sleep(1000);
+                file = findSource(currentAccount, messageObject);
+                continue;
+            }
+            long length = file.length();
+            Thread.sleep(700);
+            if (file.exists() && file.length() == length && length > 0
+                    && isCompleteSource(currentAccount, messageObject, file)) {
+                return file;
+            }
             file = findSource(currentAccount, messageObject);
         }
-        return file;
+        return null;
+    }
+
+    private static boolean isCompleteSource(int currentAccount, MessageObject messageObject, File file) {
+        if (file == null || !file.exists() || file.length() == 0
+                || file.getName().endsWith(".temp") || file.getName().endsWith(".part")) {
+            return false;
+        }
+        try {
+            if (FileLoader.getInstance(currentAccount).isLoadingFile(file.getName())) {
+                return false;
+            }
+        } catch (Exception ignore) {
+        }
+        TLRPC.Document document = messageObject.getDocument();
+        if (document != null && document.size > 0 && !file.getName().endsWith(".enc")
+                && file.length() < document.size) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -165,14 +228,19 @@ public class MeowMediaSaver {
             if (document != null) name = FileLoader.getDocumentFileName(document);
         } catch (Exception ignore) {}
         if (TextUtils.isEmpty(name)) {
-            name = "meowgram_" + messageObject.getId()
+            name = "meowgram"
                     + (messageObject.isPhoto() ? ".jpg" : messageObject.isVideo() || messageObject.isRoundVideo() ? ".mp4" : messageObject.isVoice() ? ".ogg" : "");
         }
         return name;
     }
 
     public static void save(final Context context, final int currentAccount, final MessageObject messageObject, final String customName) {
+        saveInternal(context, currentAccount, messageObject, customName, null);
+    }
+
+    private static void saveInternal(final Context context, final int currentAccount, final MessageObject messageObject, final String customName, final SaveCallback callback) {
         if (context == null || messageObject == null || messageObject.messageOwner == null) {
+            if (callback != null) callback.onResult(false);
             return;
         }
         File source = findSource(currentAccount, messageObject);
@@ -182,6 +250,7 @@ public class MeowMediaSaver {
         }
         new Thread(() -> {
             String result;
+            boolean success = false;
             try {
                 File file = waitForSource(currentAccount, messageObject, source);
                 if (file == null) {
@@ -189,11 +258,15 @@ public class MeowMediaSaver {
                 } else {
                     healEncIfNeeded(currentAccount, messageObject, file);
                     result = copyToGallery(context, messageObject, file, customName);
+                    success = true;
                 }
             } catch (Exception e) {
                 FileLog.e(e);
-                result = "השמירה נכשלה: " + e.getClass().getSimpleName();
+                result = e.getMessage() != null && e.getMessage().startsWith("השמירה")
+                        ? e.getMessage()
+                        : "השמירה נכשלה. נסה לפתוח את המדיה קודם ואז לשמור שוב";
             }
+            if (callback != null) callback.onResult(success);
             final String message = result;
             AndroidUtilities.runOnUIThread(() ->
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show());
@@ -239,9 +312,7 @@ public class MeowMediaSaver {
             }
         }
         for (File candidate : candidates) {
-            // Skip partial downloads (.temp / .part) and empty files.
-            if (candidate != null && candidate.exists() && candidate.length() > 0
-                    && !candidate.getName().endsWith(".temp") && !candidate.getName().endsWith(".part")) {
+            if (isCompleteSource(currentAccount, messageObject, candidate)) {
                 return candidate;
             }
         }
@@ -289,6 +360,54 @@ public class MeowMediaSaver {
     }
 
     private static String copyToGallery(Context context, MessageObject messageObject, File source, String customName) throws Exception {
+        // MeowGram P24: honour strip-EXIF for saved images too, fail-closed:
+        // if stripping was requested for an image and did not succeed, do
+        // not save the original with its location/device tags.
+        File stripped = null;
+        File decrypted = null;
+        if (MeowSettings.stripExif()) {
+            String name = source.getName();
+            if (name.endsWith(".enc")) {
+                name = name.substring(0, name.length() - 4);
+            }
+            int dot = name.lastIndexOf('.');
+            String ext = dot >= 0 ? name.substring(dot + 1) : "";
+            if (MeowPrivacy.isImageExt(ext)) {
+                File plain = source;
+                if (source.getName().endsWith(".enc")) {
+                    // Encrypted cache file: decrypt to a temp copy first so
+                    // the tags can actually be stripped before saving.
+                    decrypted = File.createTempFile("meow_dec_", "." + ext,
+                            FileLoader.getInternalCacheDir());
+                    try (InputStream in = openSource(source);
+                         OutputStream out = new FileOutputStream(decrypted)) {
+                        copy(in, out);
+                    }
+                    plain = decrypted;
+                }
+                String strippedPath = MeowPrivacy.stripExifCopy(plain.getAbsolutePath());
+                if (strippedPath == null) {
+                    if (decrypted != null) {
+                        decrypted.delete();
+                    }
+                    throw new IllegalStateException("השמירה בוטלה: לא הצלחנו להסיר מיקום ופרטי מכשיר מהתמונה, אז היא לא נשמרה כדי לא לחשוף אותם. אפשר לכבות את ״הסרת מיקום ופרטי מכשיר״ בהגדרות MeowGram ולנסות שוב");
+                }
+                stripped = new File(strippedPath);
+            }
+        }
+        try {
+            return copyToGalleryInternal(context, messageObject, stripped != null ? stripped : source, customName);
+        } finally {
+            if (stripped != null) {
+                stripped.delete();
+            }
+            if (decrypted != null) {
+                decrypted.delete();
+            }
+        }
+    }
+
+    private static String copyToGalleryInternal(Context context, MessageObject messageObject, File source, String customName) throws Exception {
         String name = source.getName();
         if (name.endsWith(".enc")) {
             name = name.substring(0, name.length() - 4);
@@ -296,8 +415,11 @@ public class MeowMediaSaver {
         if (!name.contains(".")) {
             name += messageObject.isPhoto() ? ".jpg" : messageObject.isVideo() || messageObject.isRoundVideo() ? ".mp4" : messageObject.isVoice() ? ".ogg" : "";
         }
+        // MeowGram P24: neutral name (no dialog/message ids, no original
+        // file name), deterministic so a repeat save can be de-duplicated.
         String displayName = !TextUtils.isEmpty(customName) ? customName
-                : "meowgram_" + Math.abs(messageObject.getDialogId()) + "_" + messageObject.getId() + "_" + name;
+                : "meowgram_" + Integer.toHexString((messageObject.getDialogId() + ":" + messageObject.getId()).hashCode())
+                + (name.contains(".") ? name.substring(name.lastIndexOf('.')) : "");
         if (!displayName.contains(".") && name.contains(".")) {
             displayName += name.substring(name.lastIndexOf('.'));
         }
@@ -330,7 +452,9 @@ public class MeowMediaSaver {
                 return "נשמר לתיקייה שבחרת: " + displayName;
             } catch (Exception e) {
                 FileLog.e(e);
-                // fall through to the default gallery folder below
+                // MeowGram P24: never silently fall back to the public
+                // gallery when the user chose a private folder.
+                throw new IllegalStateException("השמירה נכשלה: לא ניתן לכתוב לתיקייה שבחרת. בחר תיקייה מחדש בהגדרות");
             }
         }
 
@@ -341,6 +465,17 @@ public class MeowMediaSaver {
             String relativePath = (isImage ? Environment.DIRECTORY_PICTURES
                     : isVideo ? Environment.DIRECTORY_MOVIES
                     : Environment.DIRECTORY_DOWNLOADS) + "/MeowGram";
+            // MeowGram P24: repeat manual save of the same message is a no-op.
+            try (android.database.Cursor cursor = context.getContentResolver().query(collection,
+                    new String[]{MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " IN (?,?)",
+                    // MediaStore keeps RELATIVE_PATH with a trailing slash.
+                    new String[]{displayName, relativePath, relativePath + "/"}, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    return "כבר נשמר לגלריה בתיקייה MeowGram";
+                }
+            } catch (Exception ignore) {
+            }
             ContentValues values = new ContentValues();
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, displayName);
             if (!TextUtils.isEmpty(mime)) {
@@ -358,6 +493,13 @@ public class MeowMediaSaver {
                     throw new IllegalStateException("לא ניתן לכתוב לגלריה");
                 }
                 copy(in, out);
+            } catch (Exception e) {
+                // MeowGram P24: do not leave an invisible IS_PENDING row.
+                try {
+                    context.getContentResolver().delete(uri, null, null);
+                } catch (Exception ignore) {
+                }
+                throw e;
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.MediaColumns.IS_PENDING, 0);
@@ -370,9 +512,15 @@ public class MeowMediaSaver {
             dir.mkdirs();
         }
         File dest = new File(dir, displayName);
+        if (dest.exists() && dest.length() > 0) {
+            return "כבר נשמר ל־" + dest.getAbsolutePath();
+        }
         try (InputStream in = openSource(source);
              OutputStream out = new FileOutputStream(dest)) {
             copy(in, out);
+        } catch (Exception e) {
+            dest.delete();
+            throw e;
         }
         return "נשמר ל־" + dest.getAbsolutePath();
     }

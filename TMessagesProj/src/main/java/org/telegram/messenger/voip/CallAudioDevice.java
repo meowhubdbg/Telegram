@@ -62,7 +62,13 @@ public final class CallAudioDevice {
     /** The ADM for a new call of this account. */
     public static int getMode(int account) {
         // MeowGram voice changer processes samples in the Java ADM; force it while enabled.
+        // Re-sync the in-memory effect from prefs at every call start so the
+        // two can never drift apart (audit V7). Note (V2): turning the effect
+        // OFF mid-call applies immediately; turning it ON mid-call only
+        // applies immediately if this call already uses the Java ADM -
+        // otherwise from the next call. The settings caption must say so.
         JavaAudioDeviceModule.setMeowProcessor(MeowCallVoice.INSTANCE);
+        MeowCallVoice.setEffect(MeowSettings.callVoiceEffect());
         if (MeowSettings.callVoiceEffect() != 0) {
             return prepare(MODE_JAVA);
         }
@@ -162,9 +168,32 @@ public final class CallAudioDevice {
      * @param webrtcEnvRef non-owning {@code const webrtc::Environment*} of the call, alive during this call
      *     (the module copies what it needs from it)
      */
+    /**
+     * MeowGram (audit V3): if the voice changer is on but the Java ADM could
+     * not be created, native code falls back to OpenSL ES and the real voice
+     * goes out unmasked. Never let that happen silently - warn the user.
+     * (A native-side fallback after a successful Java creation cannot be
+     * detected from here; that would need a native callback.)
+     */
+    private static void meowWarnVoiceChangerInactive() {
+        try {
+            if (MeowSettings.callVoiceEffect() == 0) {
+                return;
+            }
+            FileLog.e("CallAudioDevice: Java ADM failed while MeowGram voice changer is ON; "
+                    + "falling back to OpenSL ES, voice will NOT be masked");
+            org.telegram.messenger.AndroidUtilities.runOnUIThread(() ->
+                    android.widget.Toast.makeText(ApplicationLoader.applicationContext,
+                            "⚠️ משנה הקול לא פעיל בשיחה הזו — הקול האמיתי נשמע",
+                            android.widget.Toast.LENGTH_LONG).show());
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Keep
     static long createJavaModule(long webrtcEnvRef) {
         if (webrtcEnvRef == 0) {
+            meowWarnVoiceChangerInactive();
             return 0;
         }
         try {
@@ -219,6 +248,7 @@ public final class CallAudioDevice {
             final long pointer = module.getNative(webrtcEnvRef);
             if (pointer == 0) {
                 module.release();
+                meowWarnVoiceChangerInactive();
                 return 0;
             }
             // hand one reference to the caller, drop the module's own: the native side owns the ADM from here on,
@@ -229,6 +259,7 @@ public final class CallAudioDevice {
             return pointer;
         } catch (Throwable e) {
             FileLog.e(e);
+            meowWarnVoiceChangerInactive();
             return 0;
         }
     }

@@ -10403,7 +10403,10 @@ public class MessageObject {
     /** Raw view-once/timed-media check, unaffected by the ignore-view-once setting. */
     public boolean isSecretMediaRaw() {
         if (messageOwner instanceof TLRPC.TL_message_secret) {
-            return (((getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto) || isGif()) && messageOwner.ttl > 0 && messageOwner.ttl <= 60 || isVoice() || isRoundVideo() || isVideo());
+            boolean timed = (messageOwner.ttl > 0 && messageOwner.ttl <= 60)
+                    || (getMedia(messageOwner) != null && getMedia(messageOwner).ttl_seconds != 0);
+            return timed && ((getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto)
+                    || isGif() || isVoice() || isRoundVideo() || isVideo());
         } else if (messageOwner instanceof TLRPC.TL_message) {
             return (getMedia(messageOwner) != null && getMedia(messageOwner).ttl_seconds != 0) && (getMedia(messageOwner) instanceof TLRPC.TL_messageMediaPhoto || getMedia(messageOwner) instanceof TLRPC.TL_messageMediaDocument);
         }
@@ -12032,7 +12035,9 @@ public class MessageObject {
     public boolean canForwardMessage() {
         if (isQuickReply()) return false;
         if (type == TYPE_GIFT_STARS || type == TYPE_GIFT_THEME_UPDATE || type == TYPE_SUGGEST_BIRTHDAY || type == TYPE_GIFT_OFFER || type == TYPE_SHARING_OFFER || type == TYPE_COMMUNITY_CHANGED) return false;
-        return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards;
+        return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview()
+                && !isSecretMediaRaw() && !isVoiceOnceRaw() && !isRoundOnceRaw()
+                && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards;
     }
 
     public boolean canEditMedia() {

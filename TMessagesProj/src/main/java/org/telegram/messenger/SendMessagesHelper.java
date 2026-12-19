@@ -2019,6 +2019,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
     }
 
     public void sendScreenshotMessage(TLRPC.User user, int messageId, TLRPC.Message resendMessage) {
+        // MeowGram P1: never report screenshots while screenshot-secret is on.
+        if (MeowSettings.screenshotSecret()) {
+            return;
+        }
         if (user == null || messageId == 0 || user.id == getUserConfig().getClientUserId()) {
             return;
         }
@@ -9441,6 +9445,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
 
     private final static int ERROR_TYPE_UNSUPPORTED = 1;
     private final static int ERROR_TYPE_FILE_TOO_LARGE = 2;
+    private final static int ERROR_TYPE_EXIF_STRIP = 3;
 
     private static int prepareSendingDocumentInternal(AccountInstance accountInstance, String path, String originalPath, Uri uri, String mime, long dialogId, MessageObject replyToMsg, MessageObject replyToTopMsg, TL_stories.StoryItem storyItem, ChatActivity.ReplyQuote quote, final ArrayList<TLRPC.MessageEntity> entities, final MessageObject editingMessageObject, long[] groupId, boolean isGroupFinal, CharSequence caption, boolean notify, int scheduleDate, int scheduleRepeatPeriod, Integer[] docType, boolean forceDocument, SendMessageChatArguments sendMessageChatArguments, long effectId, boolean invertMedia, long payStars, long monoForumPeerId, MessageSuggestionParams suggestionParams, PollSendParams pollSendParams, int pollIndex) {
         final long forcedPollGroupId = pollSendParams != null ? pollSendParams.groupId : 0;
@@ -9483,15 +9488,18 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             return ERROR_TYPE_UNSUPPORTED;
         }
         // MeowGram strip EXIF (#13): send a copy without location/device tags.
+        // P10 fail-closed: if stripping fails, do not send the original.
+        final boolean meowPrivacySend = MeowSettings.stripExif() || MeowSettings.randomFileName();
         if (MeowSettings.stripExif()) {
             int dot = path.lastIndexOf('.');
             String fileExt = dot >= 0 ? path.substring(dot + 1) : "";
             if (MeowPrivacy.isImageExt(fileExt)) {
                 String stripped = MeowPrivacy.stripExifCopy(path);
-                if (stripped != null) {
-                    path = stripped;
-                    f = new File(path);
+                if (stripped == null) {
+                    return ERROR_TYPE_EXIF_STRIP;
                 }
+                path = stripped;
+                f = new File(path);
             }
         }
 
@@ -9522,11 +9530,16 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             if (audioInfo != null) {
                 long d = audioInfo.getDuration();
                 if (d != 0) {
-                    permormer = audioInfo.getArtist();
-                    title = audioInfo.getTitle();
+                    // MeowGram P33: random file name must not leak ID3 tags.
+                    if (!MeowSettings.randomFileName()) {
+                        permormer = audioInfo.getArtist();
+                        title = audioInfo.getTitle();
+                    }
                     duration = (int) (d / 1000);
                 }
-                cover = audioInfo.getCover();
+                if (!MeowSettings.randomFileName()) {
+                    cover = audioInfo.getCover();
+                }
             }
         } else if (extL.equals("opus") || extL.equals("ogg") || extL.equals("flac")) {
             MediaMetadataRetriever mediaMetadataRetriever = null;
@@ -9536,10 +9549,12 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
                 String d = mediaMetadataRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                 if (d != null) {
                     duration = (int) Math.ceil(Long.parseLong(d) / 1000.0f);
-                    title = mediaMetadataRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
-                    permormer = mediaMetadataRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                    if (!MeowSettings.randomFileName()) {
+                        title = mediaMetadataRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                        permormer = mediaMetadataRetriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                    }
                 }
-                byte[] art = mediaMetadataRetriever.getEmbeddedPicture();
+                byte[] art = MeowSettings.randomFileName() ? null : mediaMetadataRetriever.getEmbeddedPicture();
                 if (art != null) {
                     cover = BitmapFactory.decodeByteArray(art, 0, art.length);
                 }
@@ -9586,7 +9601,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             }
         }
 
-        final boolean forceDisableCheckSentMedia = pollSendParams != null;
+        // MeowGram P10/P33: never reuse a previously sent document under
+        // strip-EXIF / random-name; it carries the old name/metadata.
+        final boolean forceDisableCheckSentMedia = pollSendParams != null || meowPrivacySend;
         TLRPC.TL_document document = null;
         String parentObject = null;
         if (!sendNew && !isEncrypted && !forceDisableCheckSentMedia) {
@@ -10236,7 +10253,9 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
             int finalError = error;
             AndroidUtilities.runOnUIThread(() -> {
                 try {
-                    if (finalError == ERROR_TYPE_UNSUPPORTED) {
+                    if (finalError == ERROR_TYPE_EXIF_STRIP) {
+                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, "השליחה בוטלה: לא הצלחנו להסיר מיקום ופרטי מכשיר מהתמונה, אז היא לא נשלחה כדי לא לחשוף אותם. נסה תמונה אחרת, או כבה את ״הסרת מיקום ופרטי מכשיר״ בהגדרות MeowGram");
+                    } else if (finalError == ERROR_TYPE_UNSUPPORTED) {
                         NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.showBulletin, Bulletin.TYPE_ERROR, LocaleController.getString(R.string.UnsupportedAttachment));
                     } else if (finalError == ERROR_TYPE_FILE_TOO_LARGE) {
                         NotificationCenter.getInstance(accountInstance.getCurrentAccount()).postNotificationName(NotificationCenter.currentUserShowLimitReachedDialog, LimitReachedBottomSheet.TYPE_LARGE_FILE);

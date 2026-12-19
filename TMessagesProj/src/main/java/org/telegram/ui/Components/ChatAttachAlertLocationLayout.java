@@ -547,8 +547,10 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
                 if (delegate != null && userLocation != null) {
                     TLRPC.TL_messageMediaGeo location = new TLRPC.TL_messageMediaGeo();
                     location.geo = new TLRPC.TL_geoPoint();
-                    location.geo.lat = AndroidUtilities.fixLocationCoord(userLocation.getLatitude());
-                    location.geo._long = AndroidUtilities.fixLocationCoord(userLocation.getLongitude());
+                    // MeowGram P2: offset GPS location in the attach panel too.
+                    double[] meowCoords = org.telegram.messenger.MeowPrivacy.maybeOffset(userLocation.getLatitude(), userLocation.getLongitude());
+                    location.geo.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+                    location.geo._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
                     AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), 1 + parentAlert.getAdditionalMessagesCount(), payStars -> {
                         if (chatActivity != null && chatActivity.isInScheduleMode()) {
                             AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), chatActivity.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> {
@@ -1138,8 +1140,10 @@ public class ChatAttachAlertLocationLayout extends ChatAttachAlert.AttachAlertLa
             AlertsCreator.ensurePaidMessageConfirmation(parentAlert.currentAccount, parentAlert.getDialogId(), 1 + parentAlert.getAdditionalMessagesCount(), payStars -> {
                 final TLRPC.TL_messageMediaGeoLive location = new TLRPC.TL_messageMediaGeoLive();
                 location.geo = new TLRPC.TL_geoPoint();
-                location.geo.lat = AndroidUtilities.fixLocationCoord(myLocation.getLatitude());
-                location.geo._long = AndroidUtilities.fixLocationCoord(myLocation.getLongitude());
+                // MeowGram P2: initial live-location point must be offset too.
+                double[] meowCoords = org.telegram.messenger.MeowPrivacy.maybeOffset(myLocation.getLatitude(), myLocation.getLongitude());
+                location.geo.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+                location.geo._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
                 location.period = param;
                 delegate.didSelectLocation(location, locationType, true, 0, payStars);
                 parentAlert.dismiss(true);

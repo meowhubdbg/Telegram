@@ -7,6 +7,7 @@ import org.json.JSONArray;
 import org.telegram.tgnet.TLRPC;
 
 import java.util.ArrayList;
+import java.util.Map;
 
 /**
  * Anti-delete / edit-history store for this fork.
@@ -26,8 +27,26 @@ public class MeowHistory {
 
     private static SharedPreferences cachedPrefs;
     private static int cachedPrefsAccount = -1;
+    private static long lastPruneTime;
 
-    private static SharedPreferences prefs(int account) {
+    /**
+     * Anti-delete / anti-edit master switch (P15). Defaults ON to preserve
+     * existing behaviour; the settings UI should bind a toggle to the
+     * "anti_delete" key in meow_settings (true = keep deleted/edited).
+     */
+    public static boolean enabled() {
+        return MeowSettings.antiDelete();
+    }
+
+    /** Delete all recorded deletions/edit history for an account (P15/P31). */
+    public static void clear(int account) {
+        SharedPreferences p = prefs(account);
+        if (p != null) {
+            p.edit().clear().apply();
+        }
+    }
+
+    private static synchronized SharedPreferences prefs(int account) {
         if (cachedPrefs != null && cachedPrefsAccount == account) {
             return cachedPrefs;
         }
@@ -48,46 +67,105 @@ public class MeowHistory {
         return "e:" + dialogId + ":" + mid;
     }
 
-    /** Remove our annotation (history + deleted marker) from a text. */
+    /**
+     * Remove our annotation (history + deleted marker) from a text.
+     * MeowGram P32: the deleted marker is only stripped as a suffix, so a
+     * user message merely containing that phrase is not truncated.
+     */
     public static String strip(String text) {
         if (text == null) {
             return "";
         }
-        int cut = text.length();
-        int i = text.indexOf(HISTORY_MARKER);
-        if (i >= 0) {
-            cut = Math.min(cut, i);
+        String result = text;
+        String trimmed = result.trim();
+        if (trimmed.endsWith(DELETED_MARKER.trim())) {
+            int i = result.lastIndexOf(DELETED_MARKER);
+            if (i >= 0) {
+                result = result.substring(0, i);
+            }
         }
-        i = text.indexOf(DELETED_MARKER);
+        int i = result.indexOf(HISTORY_MARKER);
         if (i >= 0) {
-            cut = Math.min(cut, i);
+            result = result.substring(0, i);
         }
-        return text.substring(0, cut);
+        return result;
+    }
+
+    /** Bound the store size; runs at most once a day per process (P31). */
+    private static void pruneIfNeeded(SharedPreferences p) {
+        long now = System.currentTimeMillis();
+        synchronized (MeowHistory.class) {
+            if (now - lastPruneTime < 24L * 60 * 60 * 1000) {
+                return;
+            }
+            lastPruneTime = now;
+        }
+        try {
+            Map<String, ?> all = p.getAll();
+            if (all.size() <= 10000) {
+                return;
+            }
+            ArrayList<Map.Entry<String, ?>> deleted = new ArrayList<>();
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
+                if (entry.getKey().startsWith("d:") && entry.getValue() instanceof Long) {
+                    deleted.add(entry);
+                }
+            }
+            deleted.sort((a, b) -> Long.compare((Long) a.getValue(), (Long) b.getValue()));
+            SharedPreferences.Editor editor = p.edit();
+            int excess = all.size() - 8000;
+            for (int i = 0; i < deleted.size() && excess > 0; i++, excess--) {
+                editor.remove(deleted.get(i).getKey());
+            }
+            if (excess > 0) {
+                for (String key : all.keySet()) {
+                    if (excess <= 0) break;
+                    if (key.startsWith("e:")) {
+                        editor.remove(key);
+                        excess--;
+                    }
+                }
+            }
+            editor.apply();
+        } catch (Exception ignore) {
+        }
     }
 
     public static void recordDeleted(int account, long dialogId, int mid) {
-        SharedPreferences p = prefs(account);
-        if (p == null || mid <= 0) {
+        // MeowGram P14: never record under dialog 0; that key matched every
+        // chat. Negative mids are secret-chat local ids and are valid here.
+        if (dialogId == 0 || mid == 0 || !enabled()) {
             return;
         }
+        SharedPreferences p = prefs(account);
+        if (p == null) {
+            return;
+        }
+        pruneIfNeeded(p);
         p.edit().putLong(deletedKey(dialogId, mid), System.currentTimeMillis()).apply();
     }
 
     public static boolean isDeleted(int account, long dialogId, int mid) {
+        if (dialogId == 0 || mid == 0) {
+            return false;
+        }
         SharedPreferences p = prefs(account);
-        return p != null && (p.contains(deletedKey(dialogId, mid)) || p.contains(deletedKey(0, mid)));
+        return p != null && p.contains(deletedKey(dialogId, mid));
     }
 
     /** True if previous versions of this message were recorded. Cheap: key lookup only. */
     public static boolean hasHistory(int account, long dialogId, int mid) {
+        if (dialogId == 0 || mid == 0) {
+            return false;
+        }
         SharedPreferences p = prefs(account);
-        return p != null && mid > 0 && (p.contains(historyKey(dialogId, mid)) || p.contains(historyKey(0, mid)));
+        return p != null && p.contains(historyKey(dialogId, mid));
     }
 
     /** Previous versions of this message, oldest first. Empty if none. */
     public static ArrayList<String> history(int account, long dialogId, int mid) {
         SharedPreferences p = prefs(account);
-        if (p == null || mid <= 0) {
+        if (p == null || mid == 0) {
             return new ArrayList<>();
         }
         return readHistory(p, dialogId, mid);
@@ -96,9 +174,6 @@ public class MeowHistory {
     private static ArrayList<String> readHistory(SharedPreferences p, long dialogId, int mid) {
         ArrayList<String> result = new ArrayList<>();
         String raw = p.getString(historyKey(dialogId, mid), null);
-        if (raw == null && dialogId != 0) {
-            raw = p.getString(historyKey(0, mid), null);
-        }
         if (raw == null) {
             return result;
         }
@@ -114,15 +189,36 @@ public class MeowHistory {
 
     /** Save the previous version of a message that was just edited. */
     public static void recordEdit(int account, long dialogId, int mid, String oldText, String newText) {
-        SharedPreferences p = prefs(account);
-        if (p == null || mid <= 0) {
+        if (dialogId == 0 || mid == 0 || !enabled()) {
             return;
         }
+        SharedPreferences p = prefs(account);
+        if (p == null) {
+            return;
+        }
+        pruneIfNeeded(p);
         String oldClean = strip(oldText);
         String newClean = strip(newText);
         if (oldClean.isEmpty() || oldClean.equals(newClean)) {
             return;
         }
+        appendVersion(p, dialogId, mid, oldClean);
+    }
+
+    /** Record a previous version unconditionally (media/entities edits, P32). */
+    public static void recordVersion(int account, long dialogId, int mid, String versionText) {
+        if (dialogId == 0 || mid == 0 || !enabled() || versionText == null || versionText.isEmpty()) {
+            return;
+        }
+        SharedPreferences p = prefs(account);
+        if (p == null) {
+            return;
+        }
+        pruneIfNeeded(p);
+        appendVersion(p, dialogId, mid, strip(versionText));
+    }
+
+    private static void appendVersion(SharedPreferences p, long dialogId, int mid, String oldClean) {
         ArrayList<String> history = readHistory(p, dialogId, mid);
         if (!history.isEmpty() && history.get(history.size() - 1).equals(oldClean)) {
             return;

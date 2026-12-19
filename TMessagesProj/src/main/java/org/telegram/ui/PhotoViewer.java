@@ -14220,7 +14220,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
 
         animatorPollAttachButtonsVisibility.setValue(sendPhotoTypeIsPollMediaEdit, false);
 
-        final boolean noforwards = !org.telegram.messenger.MeowSettings.restrictedSave() && messageObject != null && (MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) || (messageObject.messageOwner != null && messageObject.messageOwner.noforwards) || messageObject.hasRevealedExtendedMedia());
+        final boolean noforwards = messageObject != null && ((!org.telegram.messenger.MeowSettings.restrictedSave() && (MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) || (messageObject.messageOwner != null && messageObject.messageOwner.noforwards))) || messageObject.hasRevealedExtendedMedia());
         if (messageObject != null && messages == null) {
             if (messageObject.messageOwner != null && MessageObject.getMedia(messageObject.messageOwner) instanceof TLRPC.TL_messageMediaWebPage && MessageObject.getMedia(messageObject.messageOwner).webpage != null) {
                 TLRPC.WebPage webPage = MessageObject.getMedia(messageObject.messageOwner).webpage;
@@ -14672,7 +14672,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             actionBarContainer.setSubtitle(subtitle, animated);
 
             boolean isInvoice = newMessageObject.isInvoice();
-            boolean noforwards = !org.telegram.messenger.MeowSettings.restrictedSave() && (MessagesController.getInstance(currentAccount).isPeerNoForwards(newMessageObject.getDialogId()) || (newMessageObject.messageOwner != null && newMessageObject.messageOwner.noforwards) || newMessageObject.hasRevealedExtendedMedia());
+            boolean noforwards = (!org.telegram.messenger.MeowSettings.restrictedSave() && (MessagesController.getInstance(currentAccount).isPeerNoForwards(newMessageObject.getDialogId()) || (newMessageObject.messageOwner != null && newMessageObject.messageOwner.noforwards))) || newMessageObject.hasRevealedExtendedMedia();
             if (isVideo && !isLivePhoto) {
                 bottomLayout.setVisibility(View.VISIBLE);
                 bottomLayout.setTag(1);
@@ -14906,10 +14906,13 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 }
                 title = getString(R.string.AttachDocument);
             }
-            if (DialogObject.isEncryptedDialog(currentDialogId) && !isEmbedVideo || noforwards) {
+            // MeowGram: with restricted-save on, gallery/share already return in
+            // encrypted chats, so the forward/send button follows the same rule.
+            if ((DialogObject.isEncryptedDialog(currentDialogId)
+                    && !org.telegram.messenger.MeowSettings.restrictedSave() && !isEmbedVideo) || noforwards) {
                 setItemVisible(sendItem, false, false);
             }
-            if (isEmbedVideo || (newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 && !org.telegram.messenger.MeowSettings.saveViewOnce() && !org.telegram.messenger.MeowSettings.ignoreViewOnce() && !org.telegram.messenger.MeowSettings.restrictedSave()) || noforwards) {
+            if (isEmbedVideo || (newMessageObject.messageOwner.ttl != 0 && newMessageObject.messageOwner.ttl < 60 * 60 && !org.telegram.messenger.MeowSettings.saveViewOnce() && !org.telegram.messenger.MeowSettings.ignoreViewOnce()) || noforwards) {
                 allowShare = false;
                 galleryButton.setVisibility(View.GONE);
                 galleryGap.setVisibility(View.GONE);
@@ -15281,7 +15284,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             }
             menuItem.hideSubItem(gallery_menu_translate);
             menuItem.hideSubItem(gallery_menu_hide_translation);
-            allowShare = org.telegram.messenger.MeowSettings.restrictedSave() || !MessagesController.getInstance(currentAccount).isPeerNoForwards(currentDialogId) && (currentMessageObject == null || !currentMessageObject.hasRevealedExtendedMedia()) && !isPageBlocksNoForwards(pageBlocksAdapter);
+            allowShare = (org.telegram.messenger.MeowSettings.restrictedSave() || !MessagesController.getInstance(currentAccount).isPeerNoForwards(currentDialogId)) && (currentMessageObject == null || !currentMessageObject.hasRevealedExtendedMedia()) && !isPageBlocksNoForwards(pageBlocksAdapter);
             TL_iv.PageBlock pageBlock = pageBlocksAdapter.get(switchingToIndex);
             caption = pageBlocksAdapter.getCaption(switchingToIndex);
             isVideo = pageBlocksAdapter.isVideo(switchingToIndex);
@@ -15792,7 +15795,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 return;
             }
             MessageObject newMessageObject = imagesArr.get(currentIndex);
-            final boolean noforwards = !org.telegram.messenger.MeowSettings.restrictedSave() && newMessageObject != null && (MessagesController.getInstance(currentAccount).isPeerNoForwards(newMessageObject.getDialogId()) || (newMessageObject.messageOwner != null && newMessageObject.messageOwner.noforwards) || newMessageObject.hasRevealedExtendedMedia());
+            final boolean noforwards = newMessageObject != null && ((!org.telegram.messenger.MeowSettings.restrictedSave() && (MessagesController.getInstance(currentAccount).isPeerNoForwards(newMessageObject.getDialogId()) || (newMessageObject.messageOwner != null && newMessageObject.messageOwner.noforwards))) || newMessageObject.hasRevealedExtendedMedia());
             sameImage = init && currentMessageObject != null && currentMessageObject.getId() == newMessageObject.getId();
             if (sameImage) {
                 newMessageObject.putInDownloadsStore = currentMessageObject.putInDownloadsStore;
@@ -17560,12 +17563,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         if (parentActivity == null || isVisible || provider == null && checkAnimation() || messageObject == null && fileLocation == null && messages == null && photos == null && documents == null && imageLocation == null && pageBlocksAdapter == null) {
             return false;
         }
-        // MeowGram: with ignore-view-once the media opens here instead of the
-        // secret viewer, so keep the separate save-to-gallery toggle working.
-        if (org.telegram.messenger.MeowSettings.saveViewOnce() && messageObject != null && messageObject.isSecretMediaRaw()) {
-            org.telegram.messenger.MeowMediaSaver.saveOnce(parentActivity, currentAccount, messageObject);
-        }
-
         final PlaceProviderObject object = provider.getPlaceForPhoto(messageObject, fileLocation, index, true, false);
         WindowManager wm = (WindowManager) parentActivity.getSystemService(Context.WINDOW_SERVICE);
         if (attachedToWindow) {
@@ -17584,11 +17581,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
                 WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
                 WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM |
                 WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS;
-            if (!org.telegram.messenger.MeowSettings.screenshotSecret() && (chatActivity != null && chatActivity.getCurrentEncryptedChat() != null ||
-                avatarsDialogId != 0 && MessagesController.getInstance(currentAccount).isPeerNoForwards(avatarsDialogId) ||
+            // MeowGram: screenshotSecret lifts FLAG_SECURE only for secret
+            // chats and view-once media; noforwards / paid / page-block
+            // protection stays regardless of that toggle.
+            if (avatarsDialogId != 0 && MessagesController.getInstance(currentAccount).isPeerNoForwards(avatarsDialogId) ||
                 messageObject != null && (MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) ||
                 (messageObject.messageOwner != null && messageObject.messageOwner.noforwards)) || messageObject != null && messageObject.hasRevealedExtendedMedia() ||
-                isPageBlocksNoForwards(pageBlocksAdapter))
+                isPageBlocksNoForwards(pageBlocksAdapter) ||
+                !org.telegram.messenger.MeowSettings.screenshotSecret() && (chatActivity != null && chatActivity.getCurrentEncryptedChat() != null ||
+                messageObject != null && (messageObject.isSecretMediaRaw() || messageObject.isVoiceOnceRaw() || messageObject.isRoundOnceRaw()))
             ) {
                 windowLayoutParams.flags |= WindowManager.LayoutParams.FLAG_SECURE;
                 AndroidUtilities.logFlagSecure();
@@ -18105,6 +18106,15 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
             event.setEventType(AccessibilityEvent.TYPE_ANNOUNCEMENT);
             event.getText().add(getString("AccDescrPhotoViewer", R.string.AccDescrPhotoViewer));
             am.sendAccessibilityEvent(event);
+        }
+
+        // MeowGram: auto-save view-once media only after the viewer actually
+        // opened (not on a failed open), for all three view-once kinds.
+        // saveOnce itself re-checks the kind and skips outgoing media.
+        if (org.telegram.messenger.MeowSettings.saveViewOnce() && messageObject != null
+                && (messageObject.isSecretMediaRaw() || messageObject.isVoiceOnceRaw()
+                || messageObject.isRoundOnceRaw())) {
+            org.telegram.messenger.MeowMediaSaver.saveOnce(parentActivity, currentAccount, messageObject);
         }
 
         return true;
@@ -19617,7 +19627,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
         final Object parent = adapter.getParentObject();
         if (parent instanceof MessageObject && ((MessageObject) parent).messageOwner != null) {
             final MessageObject messageObject = (MessageObject) parent;
-            return !org.telegram.messenger.MeowSettings.restrictedSave() && (MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) || messageObject.messageOwner.noforwards || messageObject.hasRevealedExtendedMedia());
+            return MessagesController.getInstance(currentAccount).isPeerNoForwards(messageObject.getDialogId()) || messageObject.messageOwner.noforwards || messageObject.hasRevealedExtendedMedia();
         }
         return false;
     }

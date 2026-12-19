@@ -2174,7 +2174,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         } else {
                             drawCount = false;
                             drawMention = true;
-                            mentionString = org.telegram.messenger.MeowSettings.hideUnreadCount() ? "•" : String.format("%d", unreadCount + mentionCount);
+                            mentionString = org.telegram.messenger.MeowSettings.hideUnreadCount() ? "@" : String.format("%d", unreadCount + mentionCount);
                         }
                     } else {
                         drawCount = false;
@@ -2288,10 +2288,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             sb.setSpan(new FilterCreateActivity.TextSpan(getString(R.string.MonoforumSpan), 9.33f, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider), index, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                             nameString = sb;
                         } else {
-                            nameString = AndroidUtilities.escape(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title);
+                            nameString = AndroidUtilities.escape(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id) : chat.title);
                         }
                     } else {
-                        nameString = AndroidUtilities.escape(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(-chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(-chat.id) : chat.title);
+                        nameString = AndroidUtilities.escape(org.telegram.messenger.MeowSettings.aliasesEnabled() && !org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id).isEmpty() ? org.telegram.messenger.MeowSettings.alias(currentAccount, -chat.id) : chat.title);
                     }
                 } else if (user != null) {
                     if (UserObject.isReplyUser(user)) {
@@ -2315,6 +2315,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         }
                         topicIconInName[0] = null;
                         nameString = showTopicIconInName ? ForumUtilities.getTopicSpannedName(forumTopic, Theme.dialogs_namePaint[paintIndex], topicIconInName, false) : AndroidUtilities.escape(forumTopic.title);
+                    } else if (org.telegram.messenger.MeowSettings.aliasesEnabled()
+                            && !org.telegram.messenger.MeowSettings.alias(currentAccount, user.id).isEmpty()) {
+                        nameString = AndroidUtilities.escape(org.telegram.messenger.MeowSettings.alias(currentAccount, user.id));
                     } else {
                         nameString = AndroidUtilities.escape(UserObject.getUserName(user));
                     }
@@ -2727,6 +2730,22 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 buttonLeft += dp(32);
                 messageNameLeft += dp(32);
             }
+        }
+
+        // MeowGram chat lock: a locked chat shows no content preview in
+        // the list or in global search - no last message, draft, typing
+        // state or media thumbs, just the locked label.
+        if (meowLockedPreview()) {
+            messageString = "צ׳אט נעול";
+            messageNameString = null;
+            typingString = "";
+            typingLayout = null;
+            printingStringType = -1;
+            buttonString = "";
+            lastMessageString = messageString;
+            thumbsCount = 0;
+            hasVideoThumb = false;
+            checkMessage = true;
         }
 
         if (checkMessage) {
@@ -3143,6 +3162,12 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         topMessageTopicEndIndex = forumFormattedNames.topMessageTopicEndIndex;
         lastTopicMessageUnread = forumFormattedNames.lastTopicMessageUnread;
         return forumFormattedNames.formattedNames;
+    }
+
+    private boolean meowLockedPreview() {
+        return customDialog == null && !isFolderCell() && currentDialogId != 0
+                && org.telegram.messenger.MeowSettings.chatLockEnabled()
+                && org.telegram.messenger.MeowSettings.isLockedDialog(currentAccount, currentDialogId);
     }
 
     public boolean isForumCell() {
@@ -5644,6 +5669,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     }
                     if (user.self) {
                         sb.append(getString(R.string.SavedMessages));
+                    } else if (org.telegram.messenger.MeowSettings.aliasesEnabled()
+                            && !org.telegram.messenger.MeowSettings.alias(currentAccount, user.id).isEmpty()) {
+                        sb.append(org.telegram.messenger.MeowSettings.alias(currentAccount, user.id));
                     } else {
                         sb.append(ContactsController.formatName(user.first_name, user.last_name));
                     }
@@ -5673,16 +5701,30 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             sb.append(". ");
         }
         if (unreadCount > 0) {
-            sb.append(LocaleController.formatPluralString("NewMessages", unreadCount));
+            if (org.telegram.messenger.MeowSettings.hideUnreadCount()) {
+                sb.append("יש הודעות שלא נקראו");
+            } else {
+                sb.append(LocaleController.formatPluralString("NewMessages", unreadCount));
+            }
             sb.append(". ");
         }
         if (mentionCount > 0) {
-            sb.append(LocaleController.formatPluralString("AccDescrMentionCount", mentionCount));
+            if (org.telegram.messenger.MeowSettings.hideUnreadCount()) {
+                sb.append("יש אזכור שלא נקרא");
+            } else {
+                sb.append(LocaleController.formatPluralString("AccDescrMentionCount", mentionCount));
+            }
             sb.append(". ");
         }
         if (reactionMentionCount > 0) {
             sb.append(getString(R.string.AccDescrMentionReaction));
             sb.append(". ");
+        }
+        if (meowLockedPreview()) {
+            sb.append("צ׳אט נעול");
+            event.setContentDescription(sb);
+            setContentDescription(sb);
+            return;
         }
         if (message == null || currentDialogFolderId != 0) {
             event.setContentDescription(sb);

@@ -21,6 +21,7 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
@@ -370,6 +371,12 @@ public class SearchAdapterHelper {
     }
 
     public boolean loadRecentHashtags() {
+        // MeowGram P29: incognito search covers hashtags too; purge old ones.
+        if (MeowSettings.incognitoSearch()) {
+            clearRecentHashtags();
+            hashtagsLoadedFromDb = true;
+            return true;
+        }
         if (hashtagsLoadedFromDb) {
             return true;
         }
@@ -502,7 +509,7 @@ public class SearchAdapterHelper {
     }
 
     public void addHashtagsFromMessage(CharSequence message) {
-        if (message == null) {
+        if (message == null || MeowSettings.incognitoSearch()) {
             return;
         }
         boolean changed = false;
@@ -537,6 +544,9 @@ public class SearchAdapterHelper {
     }
 
     private void putRecentHashtags(final ArrayList<HashtagObject> arrayList) {
+        if (MeowSettings.incognitoSearch()) {
+            return;
+        }
         MessagesStorage.getInstance(currentAccount).getStorageQueue().postRunnable(() -> {
             try {
                 MessagesStorage.getInstance(currentAccount).getDatabase().beginTransaction();
@@ -596,6 +606,9 @@ public class SearchAdapterHelper {
     }
 
     public ArrayList<HashtagObject> getHashtags() {
+        if (MeowSettings.incognitoSearch()) {
+            return new ArrayList<>();
+        }
         return hashtags;
     }
 

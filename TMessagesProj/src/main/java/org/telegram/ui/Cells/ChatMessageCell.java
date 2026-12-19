@@ -1672,6 +1672,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private boolean meowDeleted;
     private boolean meowHasHistory;
     private boolean meowEditPressed;
+    // Width reserved inside timeWidth for the trash/pencil icons, like the effect icon.
+    private int meowIconsWidth;
+    private static final int MEOW_ACCESSIBILITY_HISTORY_ACTION = 0x4D454F57;
     private final RectF meowEditBounds = new RectF();
     private Drawable meowDeleteDrawable;
     private Drawable meowEditDrawable;
@@ -8365,7 +8368,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                             durationWidth = (int) (videoInfoLayout.getLineCount() > 0 ? videoInfoLayout.getLineWidth(0) : 0);
                             if (!drawPhotoImage) {
                                 totalHeight += dp(6);
-                                int timeWidthTotal = timeWidth + dp(14 + (messageObject.isOutOwner() ? 20 : 0));
+                                int timeWidthTotal = timeWidth + dp(14) + meowTickWidth(messageObject);
                                 if (durationWidth + timeWidthTotal > maxWidth) {
                                     maxChildWidth = Math.max(durationWidth, maxChildWidth);
                                     totalHeight += dp(12);
@@ -8538,7 +8541,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     backgroundWidth = totalCommentWidth + dp(28);
                     groupMedia.setOverrideWidth(backgroundWidth - dp(8 + 9));
                 }
-                int timeWidthTotal = timeWidth + dp((SharedConfig.bubbleRadius >= 10 ? 22 : 18) + (messageObject.isOutOwner() ? 20 : 0) + 20);
+                int timeWidthTotal = timeWidth + dp((SharedConfig.bubbleRadius >= 10 ? 22 : 18) + 20) + meowTickWidth(messageObject);
                 if (timeWidthTotal > backgroundWidth) {
                     backgroundWidth = timeWidthTotal;
                     groupMedia.setOverrideWidth(backgroundWidth - dp(8 + 9));
@@ -8896,7 +8899,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                             measureTime(messageObject);
                             int timeLeft = backgroundWidth - (int) Math.ceil(infoLayout.getLineWidth(0)) - dp(24);
                             boolean isRtl = infoLayout.getLineLeft(0) > 0;
-                            if (isRtl || timeLeft < timeWidth + dp(20 + (messageObject.isOutOwner() ? 20 : 0))) {
+                            if (isRtl || timeLeft < timeWidth + dp(20) + meowTickWidth(messageObject)) {
                                 additionHeight += dp(isRtl ? 10 : 8);
                             }
                         } else {
@@ -9353,7 +9356,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                         availableTimeWidth = (int) (AndroidUtilities.roundMessageSize - Math.ceil(Theme.chat_audioTimePaint.measureText("00:00")) - dp(46));
                     }
                     measureTime(messageObject);
-                    int timeWidthTotal = timeWidth + dp((SharedConfig.bubbleRadius >= 10 ? 22 : 18) + (messageObject.isOutOwner() ? 20 : 0));
+                    int timeWidthTotal = timeWidth + dp(SharedConfig.bubbleRadius >= 10 ? 22 : 18) + meowTickWidth(messageObject);
                     if (w < timeWidthTotal) {
                         w = timeWidthTotal;
                     }
@@ -10084,7 +10087,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                                 totalHeight += dp(10);
                             }
                             if (!widgetCaptionAbove && currentMessageObject.type != MessageObject.TYPE_POLL && (reactionsLayoutInBubble.isEmpty || reactionsLayoutInBubble.isSmall) && (currentPosition == null || (currentPosition.flags & captionFlag()) != 0)) {
-                                int timeWidthTotal = timeWidth + (messageObject.isOutOwner() ? dp(20) : 0) + getExtraTimeX();
+                                int timeWidthTotal = timeWidth + meowTickWidth(messageObject) + getExtraTimeX();
                                 if (!isCompactTimeInName() && width2 - dp(8) - lastCaptionLineWidth < timeWidthTotal || hasFactCheck()) {
                                     totalHeight += dp(14);
                                     if (captionLayout != null) {
@@ -12397,8 +12400,16 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (effectId != 0) {
                 timeX += dp(14 + 4);
             }
+            // Icons sit in the reserved slot left of the time (see measureTime).
+            timeX += meowIconsWidth;
+            // Hidden read ticks: reclaim their slot so no empty gap stays by the time.
+            if (MeowSettings.hideReadTicks() && currentMessageObject.isOutOwner()
+                    && !currentMessageObject.isSending() && !currentMessageObject.isEditing()
+                    && !currentMessageObject.isSendError()) {
+                timeX += dp(18);
+            }
             if (isCompactTimeInName()) {
-                timeX = (int) getCompactNameTimeX() + (effectId != 0 ? dp(14 + 4) : 0);
+                timeX = (int) getCompactNameTimeX() + (effectId != 0 ? dp(14 + 4) : 0) + meowIconsWidth;
             }
             updateWidgetSafeArea();
 
@@ -12889,7 +12900,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     widgetRight = textX + widget.drawnRight();
                     widgetBottom = textY + widget.drawnBottom();
                     if (!currentMessageObject.isOutOwner()) {
-                        timeX = (int) (widgetRight - dp(6) - timeWidth - RichWidgetBlock.timePadding() + (effectId != 0 ? dp(14 + 4) : 0) - transitionParams.deltaRight);
+                        timeX = (int) (widgetRight - dp(6) - timeWidth - RichWidgetBlock.timePadding() + (effectId != 0 ? dp(14 + 4) : 0) + meowIconsWidth - transitionParams.deltaRight);
                     }
                 }
                 // drawn on top, so block backgrounds (table headers, code) don't cover them
@@ -13890,7 +13901,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (currentMessageObject.textXOffset != 0 && replyNameLayout != null) {
             int diff = backgroundWidth - dp(31) - currentMessageObject.textWidth;
             if (!hasNewLineForTime) {
-                diff -= timeWidth + dp(4 + (currentMessageObject.isOutOwner() ? 20 : 0));
+                diff -= timeWidth + dp(4) + meowTickWidth(currentMessageObject);
             }
             if (diff > 0) {
                 textX += diff - getExtraTimeX();
@@ -15842,6 +15853,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (effectId != 0 && !currentMessageObject.notime) {
             timeWidth += dp(14 + 4);
         }
+        // MeowGram: reserve layout width for the trash/pencil icons drawn left
+        // of the time, so they never overlap text, views or reactions.
+        refreshMeowState();
+        meowIconsWidth = 0;
+        if (!currentMessageObject.notime) {
+            if (meowHasHistory) {
+                meowIconsWidth += dp(14 + 3);
+            }
+            if (meowDeleted) {
+                meowIconsWidth += dp(14 + 3) + (meowHasHistory ? dp(2) : 0);
+            }
+        }
+        timeWidth += meowIconsWidth;
         if (signString != null) {
             if (availableTimeWidth == 0) {
                 availableTimeWidth = dp(1000);
@@ -17632,11 +17656,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                     right += dp(8 + 32);
                 }
             }
+            if (meowDeleted) {
+                // Permanent deleted state: the layer must cover the whole cell,
+                // otherwise avatar/reactions outside the bubble get clipped away.
+                left = Math.min(left, -dp(8 + 32));
+                top = Math.min(top, 0);
+                right = Math.max(right, getMeasuredWidth() + dp(8 + 32));
+                bottom = Math.max(bottom, getMeasuredHeight());
+            }
             if (getY() < 0) {
-                top = (int) -getY();
+                top = Math.max(top, (int) -getY());
             }
             if (getY() + getMeasuredHeight() > parentHeight) {
-                bottom = (int) (parentHeight - getY());
+                bottom = Math.min(bottom, (int) (parentHeight - getY()));
             }
             rect.set(left, top, right, bottom);
             canvas.saveLayerAlpha(rect, (int) (255 * meowAlpha), Canvas.ALL_SAVE_FLAG);
@@ -21761,8 +21793,21 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
     }
 
+    /** Width of the read-tick slot, or 0 when ticks are hidden (clock/error still need it). */
+    private int meowTickWidth(MessageObject messageObject) {
+        if (messageObject == null || !messageObject.isOutOwner()) {
+            return 0;
+        }
+        if (MeowSettings.hideReadTicks() && !messageObject.isSending()
+                && !messageObject.isEditing() && !messageObject.isSendError()) {
+            return 0;
+        }
+        return dp(20);
+    }
+
     private void refreshMeowState() {
-        if (currentMessageObject == null || currentMessageObject.getId() <= 0) {
+        if (currentMessageObject == null || currentMessageObject.getId() == 0
+                || !MeowHistory.enabled()) {
             meowDeleted = false;
             meowHasHistory = false;
             return;
@@ -21782,6 +21827,18 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         int size = dp(14);
         int x = (int) drawTimeX - dp(3);
         int y = (int) drawTimeY + dp(1);
+        // Icons are drawn inside the deleted-message alpha layer; compensate so
+        // they stay readable while the message content itself is translucent.
+        float iconAlpha = meowDeleted ? Math.min(1f, alpha / 0.55f) : alpha;
+        int timeColor;
+        if (shouldDrawTimeOnMedia() && !currentMessageObject.shouldDrawWithoutBackground()) {
+            timeColor = getThemedColor(Theme.key_chat_mediaTimeText);
+        } else if (currentMessageObject.shouldDrawWithoutBackground()) {
+            timeColor = getThemedColor(Theme.key_chat_serviceText);
+        } else {
+            timeColor = getThemedColor(currentMessageObject.isOutOwner()
+                    ? Theme.key_chat_outTimeText : Theme.key_chat_inTimeText);
+        }
         if (meowHasHistory) {
             if (meowEditDrawable == null) {
                 meowEditDrawable = ContextCompat.getDrawable(getContext(), R.drawable.msg_edit);
@@ -21791,11 +21848,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             if (meowEditDrawable != null) {
                 x -= size;
+                if (meowEditPressed) {
+                    Paint pressedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    pressedPaint.setColor(getThemedColor(Theme.key_listSelector));
+                    canvas.drawCircle(x + size / 2f, y + size / 2f, dp(20), pressedPaint);
+                }
                 meowEditDrawable.setBounds(x, y, x + size, y + size);
-                meowEditDrawable.setColorFilter(new PorterDuffColorFilter(Theme.chat_timePaint.getColor(), PorterDuff.Mode.SRC_IN));
-                meowEditDrawable.setAlpha((int) (255 * alpha));
+                meowEditDrawable.setColorFilter(new PorterDuffColorFilter(timeColor, PorterDuff.Mode.SRC_IN));
+                meowEditDrawable.setAlpha((int) (255 * iconAlpha));
                 meowEditDrawable.draw(canvas);
-                meowEditBounds.set(x - dp(6), y - dp(6), x + size + dp(6), y + size + dp(6));
+                // 40dp touch target around the 14dp icon.
+                meowEditBounds.set(x - dp(13), y - dp(13), x + size + dp(13), y + size + dp(13));
                 x -= dp(2);
             }
         }
@@ -21809,8 +21872,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (meowDeleteDrawable != null) {
                 x -= size;
                 meowDeleteDrawable.setBounds(x, y, x + size, y + size);
-                meowDeleteDrawable.setColorFilter(new PorterDuffColorFilter(0xFFE53935, PorterDuff.Mode.SRC_IN));
-                meowDeleteDrawable.setAlpha(255);
+                meowDeleteDrawable.setColorFilter(new PorterDuffColorFilter(
+                        getThemedColor(Theme.key_text_RedRegular), PorterDuff.Mode.SRC_IN));
+                meowDeleteDrawable.setAlpha((int) (255 * iconAlpha));
                 meowDeleteDrawable.draw(canvas);
             }
         }
@@ -21830,11 +21894,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
             if (meowEditBounds.contains(x, y)) {
                 meowEditPressed = true;
+                invalidate();
                 return true;
             }
         } else if (event.getAction() == MotionEvent.ACTION_UP) {
             if (meowEditPressed) {
                 meowEditPressed = false;
+                invalidate();
                 if (meowEditBounds.contains(x, y)) {
                     playSoundEffect(SoundEffectConstants.CLICK);
                     showMeowEditHistory();
@@ -21843,6 +21909,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         } else if (event.getAction() == MotionEvent.ACTION_CANCEL) {
             meowEditPressed = false;
+            invalidate();
         }
         return meowEditPressed;
     }
@@ -21855,16 +21922,40 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (history.isEmpty()) {
             return;
         }
+        // No timestamps are stored, so label order explicitly: oldest first,
+        // then the current text. Hebrew-first labels avoid bidi number jumps.
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < history.size(); i++) {
             if (i > 0) {
                 sb.append("\n\n");
             }
-            sb.append(i + 1).append(". ").append(history.get(i));
+            sb.append("גרסה קודמת ").append(i + 1);
+            if (history.size() > 1 && i == 0) {
+                sb.append(" (הישנה ביותר)");
+            } else if (i == history.size() - 1) {
+                sb.append(" (האחרונה לפני הנוכחית)");
+            }
+            sb.append(":\n").append(history.get(i));
         }
-        new android.app.AlertDialog.Builder(getContext())
+        String currentText = currentMessageObject.messageOwner != null
+                ? MeowHistory.strip(currentMessageObject.messageOwner.message) : "";
+        if (currentText != null && !currentText.isEmpty()) {
+            sb.append("\n\nהגרסה הנוכחית:\n").append(currentText);
+        }
+
+        android.widget.TextView textView = new android.widget.TextView(getContext());
+        textView.setText(sb.toString());
+        textView.setTextSize(15);
+        textView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+        textView.setTextIsSelectable(true);
+        textView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        textView.setPadding(dp(24), dp(8), dp(24), dp(8));
+        android.widget.ScrollView scrollView = new android.widget.ScrollView(getContext());
+        scrollView.addView(textView);
+
+        new org.telegram.ui.ActionBar.AlertDialog.Builder(getContext(), resourcesProvider)
             .setTitle("היסטוריית עריכות")
-            .setMessage(sb.toString())
+            .setView(scrollView)
             .setPositiveButton("סגור", null)
             .show();
     }
@@ -21983,6 +22074,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             if (effectId != 0) {
                 timeX -= dp(14 + 4);
             }
+            timeX -= meowIconsWidth;
             float x1 = timeX - dp(bigRadius ? 6 : 4);
             float offsetX = (currentMessageObject != null && currentMessageObject.isAnyKindOfSticker()) ? dp(2) : 0;
             float timeY;
@@ -21993,7 +22085,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
             float y1 = timeY - dp(23);
             float timeHeight = Math.max(dp(17), Theme.chat_timePaint.getTextSize() + dp(5));
-            rect.set(x1 - offsetX, y1, offsetX + x1 + timeWidth + dp((bigRadius ? 12 : 8) + (currentMessageObject.isOutOwner() ? 20 + (currentMessageObject.type == MessageObject.TYPE_EMOJIS ? 4 : 0) : 0)), y1 + timeHeight);
+            rect.set(x1 - offsetX, y1, offsetX + x1 + timeWidth + dp(bigRadius ? 12 : 8) + meowTickWidth(currentMessageObject) + (currentMessageObject.isOutOwner() && currentMessageObject.type == MessageObject.TYPE_EMOJIS ? dp(4) : 0), y1 + timeHeight);
 
             if (groupMedia != null) {
                 groupMedia.drawBlurRect(canvas, rect, r, .5f * timeAlpha * alpha);
@@ -23652,6 +23744,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (delegate != null && delegate.onAccessibilityAction(action, arguments)) {
             return false;
         }
+        if (action == MEOW_ACCESSIBILITY_HISTORY_ACTION) {
+            showMeowEditHistory();
+            return true;
+        }
         if (action == AccessibilityNodeInfo.ACTION_CLICK) {
             int icon = getIconForCurrentState();
             if (icon != MediaActionDrawable.ICON_NONE && icon != MediaActionDrawable.ICON_FILE) {
@@ -23754,6 +23850,28 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     @Override
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
+        refreshMeowState();
+        if (meowDeleted || meowHasHistory) {
+            StringBuilder state = new StringBuilder();
+            if (meowDeleted) {
+                state.append("הודעה שנמחקה");
+            }
+            if (meowHasHistory) {
+                if (state.length() > 0) {
+                    state.append(". ");
+                }
+                state.append("נערכה, יש היסטוריית עריכות");
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                info.setStateDescription(state.toString());
+            } else {
+                info.setContentDescription(state.toString());
+            }
+            if (meowHasHistory) {
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                        MEOW_ACCESSIBILITY_HISTORY_ACTION, "היסטוריית עריכות"));
+            }
+        }
     }
 
     @Override

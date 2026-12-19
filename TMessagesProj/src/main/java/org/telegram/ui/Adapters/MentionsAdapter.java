@@ -924,8 +924,10 @@ public class MentionsAdapter extends RecyclerListView.SelectionAdapter implement
             if (user.bot_inline_geo && lastKnownLocation != null && lastKnownLocation.getLatitude() != -1000) {
                 req.flags |= 1;
                 req.geo_point = new TLRPC.TL_inputGeoPoint();
-                req.geo_point.lat = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLatitude());
-                req.geo_point._long = AndroidUtilities.fixLocationCoord(lastKnownLocation.getLongitude());
+                // MeowGram P27: inline bots must not get the exact GPS point.
+                double[] meowCoords = org.telegram.messenger.MeowPrivacy.maybeOffset(lastKnownLocation.getLatitude(), lastKnownLocation.getLongitude());
+                req.geo_point.lat = AndroidUtilities.fixLocationCoord(meowCoords[0]);
+                req.geo_point._long = AndroidUtilities.fixLocationCoord(meowCoords[1]);
             }
             if (DialogObject.isEncryptedDialog(dialog_id)) {
                 req.peer = new TLRPC.TL_inputPeerEmpty();

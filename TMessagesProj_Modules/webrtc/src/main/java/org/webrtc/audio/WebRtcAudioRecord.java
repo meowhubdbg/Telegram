@@ -46,10 +46,15 @@ import org.webrtc.audio.JavaAudioDeviceModule.SamplesReadyCallback;
 
 class WebRtcAudioRecord {
   // MeowGram: optional in-place processor for recorded samples (voice changer).
+  // The static instance is a factory; each recording gets its own session
+  // with its own state (audit V5), reset on start/stop/unmute (audit V1).
   private static volatile MeowAudioProcessor meowProcessor;
   public static void setMeowProcessor(MeowAudioProcessor processor) {
     meowProcessor = processor;
   }
+
+  private volatile MeowAudioProcessor meowSession;
+  private volatile boolean meowWasMuted;
 
   private static final String TAG = "WebRtcAudioRecordExternal";
 
@@ -147,11 +152,37 @@ class WebRtcAudioRecord {
           if (microphoneMute) {
             byteBuffer.clear();
             byteBuffer.put(emptyBytes);
-          } else if (meowProcessor != null) {
-            try {
-              meowProcessor.process(byteBuffer, bytesRead, audioRecord.getSampleRate(),
-                  audioRecord.getChannelCount());
-            } catch (Throwable ignored) {
+            if (!meowWasMuted) {
+              meowWasMuted = true;
+              // Forget pre-mute audio so unmuting never replays it (V1).
+              MeowAudioProcessor session = meowSession;
+              if (session != null) {
+                try {
+                  session.reset();
+                } catch (Throwable ignored) {
+                }
+              }
+            }
+          } else {
+            MeowAudioProcessor session = meowSession;
+            if (session != null) {
+              if (meowWasMuted) {
+                meowWasMuted = false;
+                try {
+                  session.reset();
+                } catch (Throwable ignored) {
+                }
+              }
+              try {
+                session.process(byteBuffer, bytesRead, audioRecord.getSampleRate(),
+                    audioRecord.getChannelCount());
+              } catch (Throwable ignored) {
+                // Never send a half-processed buffer (V5): silence it.
+                byteBuffer.clear();
+                byteBuffer.put(emptyBytes);
+              }
+            } else {
+              meowWasMuted = false;
             }
           }
           // It's possible we've been shut down during the read, and stopRecording() tried and
@@ -424,6 +455,17 @@ class WebRtcAudioRecord {
               + audioRecord.getRecordingState());
       return false;
     }
+    // MeowGram: fresh per-recording session, reset before the first buffer
+    // so nothing from a previous call can be replayed (V1/V5).
+    MeowAudioProcessor factory = meowProcessor;
+    meowSession = factory != null ? factory.newSession() : null;
+    meowWasMuted = false;
+    if (meowSession != null) {
+      try {
+        meowSession.onStart();
+      } catch (Throwable ignored) {
+      }
+    }
     audioThread = new AudioRecordThread("AudioRecordJavaThread");
     audioThread.start();
     scheduleLogRecordingConfigurationsTask(audioRecord);
@@ -448,6 +490,13 @@ class WebRtcAudioRecord {
       WebRtcAudioUtils.logAudioState(TAG, context, audioManager);
     }
     audioThread = null;
+    if (meowSession != null) {
+      try {
+        meowSession.onStop();
+      } catch (Throwable ignored) {
+      }
+      meowSession = null;
+    }
     effects.release();
     releaseAudioResources();
     return true;
