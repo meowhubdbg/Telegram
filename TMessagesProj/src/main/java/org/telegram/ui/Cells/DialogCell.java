@@ -1573,6 +1573,10 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             drawBotVerified = !forbidVerified && !UserObject.isUserSelf(user) && user.bot_verification_icon != 0;
                         }
                         drawPremium = drawScam != DRAW_SCAM_SPAM && MessagesController.getInstance(currentAccount).isPremiumUser(user) && UserConfig.getInstance(currentAccount).clientUserId != user.id && user.id != 0;
+                        if (drawPremium && org.telegram.messenger.MeowSettings.hidePremiumStar()
+                                && UserObject.getEmojiStatusDocumentId(user) == null) {
+                            drawPremium = false;
+                        }
                         if (drawPremium) {
                             Long emojiStatusId = UserObject.getEmojiStatusDocumentId(user);
                             emojiStatus.center = LocaleController.isRTL;
@@ -2735,8 +2739,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         // MeowGram chat lock: a locked chat shows no content preview in
         // the list or in global search - no last message, draft, typing
         // state or media thumbs, just the locked label.
-        if (meowLockedPreview()) {
-            messageString = "צ׳אט נעול";
+        if (meowLockedPreview() || meowHidePreview()) {
+            messageString = meowLockedPreview() ? "צ׳אט נעול" : "הודעה מוסתרת";
             messageNameString = null;
             typingString = "";
             typingLayout = null;
@@ -3162,6 +3166,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         topMessageTopicEndIndex = forumFormattedNames.topMessageTopicEndIndex;
         lastTopicMessageUnread = forumFormattedNames.lastTopicMessageUnread;
         return forumFormattedNames.formattedNames;
+    }
+
+    private boolean meowHidePreview() {
+        return customDialog == null && !isFolderCell() && currentDialogId != 0
+                && org.telegram.messenger.MeowSettings.hideMessagePreview();
     }
 
     private boolean meowLockedPreview() {
@@ -3678,7 +3687,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else {
                 if (useFromUserAsAvatar && message != null) {
                     avatarDrawable.setInfo(currentAccount, message.getFromPeerObject());
-                    avatarImage.setForUserOrChat(message.getFromPeerObject(), avatarDrawable);
+                    if (org.telegram.messenger.MeowSettings.hideAvatarsInList()) {
+                        avatarImage.setImage(null, null, avatarDrawable, null, message.getFromPeerObject(), 0);
+                    } else {
+                        avatarImage.setForUserOrChat(message.getFromPeerObject(), avatarDrawable);
+                    }
                 } else if (user != null) {
                     avatarDrawable.setInfo(currentAccount, user);
                     if (UserObject.isReplyUser(user)) {
@@ -3693,6 +3706,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     } else if (UserObject.isUserSelf(user) && !useMeForMyMessages && !isMonoForumTopicDialog) {
                         avatarDrawable.setAvatarType(AvatarDrawable.AVATAR_TYPE_SAVED);
                         avatarImage.setImage(null, null, avatarDrawable, null, user, 0);
+                    } else if (org.telegram.messenger.MeowSettings.hideAvatarsInList()) {
+                        avatarImage.setImage(null, null, avatarDrawable, null, user, 0);
                     } else {
                         avatarImage.setForUserOrChat(user, avatarDrawable, null, true, VectorAvatarThumbDrawable.TYPE_SMALL, false);
                     }
@@ -3703,7 +3718,11 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         avatarDrawable.setScaleSize(1f);
                     } else {
                         avatarDrawable.setInfo(currentAccount, chat);
-                        avatarImage.setForUserOrChat(chat, avatarDrawable);
+                        if (org.telegram.messenger.MeowSettings.hideAvatarsInList()) {
+                            avatarImage.setImage(null, null, avatarDrawable, null, chat, 0);
+                        } else {
+                            avatarImage.setForUserOrChat(chat, avatarDrawable);
+                        }
                     }
                 }
             }
@@ -5720,8 +5739,8 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             sb.append(getString(R.string.AccDescrMentionReaction));
             sb.append(". ");
         }
-        if (meowLockedPreview()) {
-            sb.append("צ׳אט נעול");
+        if (meowLockedPreview() || meowHidePreview()) {
+            sb.append(meowLockedPreview() ? "צ׳אט נעול" : "הודעה מוסתרת");
             event.setContentDescription(sb);
             setContentDescription(sb);
             return;

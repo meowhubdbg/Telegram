@@ -42,6 +42,8 @@ import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MeowHistory;
 import org.telegram.messenger.MeowSettings;
+import org.telegram.messenger.MeowUpdateChecker;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
@@ -72,6 +74,7 @@ public class MeowSettingsActivity extends BaseFragment {
     private static final int MODE_ALIAS = 4;
 
     private static final String[] VOICE_EFFECT_NAMES = {"כבוי", "גבוה", "נמוך", "רובוט"};
+    private static final String[] UPDATE_FREQ_NAMES = {"בכל פתיחת אפליקציה", "פעם ביום", "פעם בשבוע"};
 
     private static final String[] ICON_CLASSES = {
             "org.telegram.messenger.DefaultIcon",
@@ -420,6 +423,18 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת שם השולח מעל הודעות",
                 "בקבוצות ובערוצים לא יופיע שם השולח מעל כל הודעה, למסך נקי יותר",
                 MeowSettings.KEY_HIDE_SENDER_NAME);
+        addToggle(context, "הסתרת תצוגה מקדימה ברשימת הצ׳אטים",
+                "ברשימת הצ׳אטים לא יופיע תוכן ההודעה האחרונה, רק ״הודעה מוסתרת״. טוב כשמישהו מציץ מעבר לכתף",
+                MeowSettings.KEY_HIDE_MESSAGE_PREVIEW);
+        addToggle(context, "הסתרת תמונות פרופיל ברשימת הצ׳אטים",
+                "במקום תמונת פרופיל יופיעו אותיות ראשונות על רקע צבעוני, כמו בצ׳אט בלי תמונה",
+                MeowSettings.KEY_HIDE_AVATARS_IN_LIST);
+        addToggle(context, "הסתרת כוכב פרימיום ברשימה",
+                "כוכב הפרימיום ליד שמות ברשימת הצ׳אטים לא יופיע (סטטוס אימוג׳י אישי עדיין יופיע)",
+                MeowSettings.KEY_HIDE_PREMIUM_STAR);
+        addAction(context, "זמן השהיית ריאקשן אוטומטי",
+                "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
+                true, this::showAutoReactDelayPicker);
         addToggle(context, "כינויים מקומיים",
                 "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
                 MeowSettings.KEY_ALIASES, true);
@@ -460,6 +475,23 @@ public class MeowSettingsActivity extends BaseFragment {
         addAction(context, "אייקון האפליקציה",
                 iconName(MeowSettings.iconChoice()),
                 true, this::showIconPicker);
+
+        addHeader(context, "עדכונים וקישורים");
+        addToggle(context, "בדיקת עדכונים אוטומטית",
+                "האפליקציה תבדוק אם יצאה גרסה חדשה ותודיע בהתראה עם קישור לערוץ. בלי התקנה שקטה",
+                MeowSettings.KEY_UPDATE_AUTO_CHECK, true, MeowSettings.updateAutoCheck());
+        addAction(context, "תדירות בדיקת עדכונים",
+                UPDATE_FREQ_NAMES[MeowSettings.updateFreq()],
+                MeowSettings.updateAutoCheck(), this::showUpdateFreqPicker);
+        addAction(context, "בדיקת עדכון עכשיו",
+                "גרסה נוכחית: קוד " + MeowUpdateChecker.currentVersionCode(),
+                true, this::manualUpdateCheck);
+        addAction(context, "ערוץ MeowGram בטלגרם",
+                "@meowgramOC · גרסאות חדשות והודעות",
+                true, () -> openLink(MeowUpdateChecker.CHANNEL_URL));
+        addAction(context, "הקוד ב־GitHub",
+                "github.com/meowhubdbg/Telegram · קוד פתוח",
+                true, () -> openLink(MeowUpdateChecker.GITHUB_URL));
 
         if (scrollView != null && scrollY > 0) {
             scrollView.post(() -> scrollView.scrollTo(0, scrollY));
@@ -544,6 +576,8 @@ public class MeowSettingsActivity extends BaseFragment {
         header.setTextSize(14);
         header.setTypeface(Typeface.DEFAULT_BOLD);
         header.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlueHeader));
+        header.setGravity(Gravity.RIGHT);
+        header.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         header.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(18),
                 AndroidUtilities.dp(20), AndroidUtilities.dp(6));
         ViewCompat.setAccessibilityHeading(header, true);
@@ -556,6 +590,8 @@ public class MeowSettingsActivity extends BaseFragment {
         note.setText(text);
         note.setTextSize(13);
         note.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+        note.setGravity(Gravity.RIGHT);
+        note.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         note.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(2),
                 AndroidUtilities.dp(20), AndroidUtilities.dp(10));
         contentLayout.addView(note, new LinearLayout.LayoutParams(
@@ -566,7 +602,10 @@ public class MeowSettingsActivity extends BaseFragment {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        // Hebrew UI: physical layout, trailing control (switch/chevron) is
+        // inserted first so it sits on the left, text on the right, in both
+        // RTL and LTR locales.
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         row.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10),
                 AndroidUtilities.dp(20), AndroidUtilities.dp(10));
         row.setBackground(rowBackground());
@@ -576,6 +615,8 @@ public class MeowSettingsActivity extends BaseFragment {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         TextView titleView = new TextView(context);
+        titleView.setGravity(Gravity.RIGHT);
+        titleView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         titleView.setText(title);
         titleView.setTextSize(16);
         titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
@@ -583,6 +624,8 @@ public class MeowSettingsActivity extends BaseFragment {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView subtitleView = new TextView(context);
+            subtitleView.setGravity(Gravity.RIGHT);
+            subtitleView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
             subtitleView.setText(subtitle);
             subtitleView.setTextSize(13);
             subtitleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
@@ -644,8 +687,8 @@ public class MeowSettingsActivity extends BaseFragment {
         });
         LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(
                 AndroidUtilities.dp(44), AndroidUtilities.dp(28));
-        switchParams.setMarginStart(AndroidUtilities.dp(12));
-        row.addView(switchView, switchParams);
+        switchParams.setMarginEnd(AndroidUtilities.dp(12));
+        row.addView(switchView, 0, switchParams);
         row.setOnClickListener(v -> switchView.setChecked(!switchView.isChecked(), true));
         addRowWithDivider(row);
     }
@@ -660,8 +703,8 @@ public class MeowSettingsActivity extends BaseFragment {
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chevronParams.setMarginStart(AndroidUtilities.dp(8));
-        row.addView(chevron, chevronParams);
+        chevronParams.setMarginEnd(AndroidUtilities.dp(8));
+        row.addView(chevron, 0, chevronParams);
         row.setFocusable(enabled);
         row.setEnabled(enabled);
         row.setAlpha(enabled ? 1f : 0.45f);
@@ -894,7 +937,7 @@ public class MeowSettingsActivity extends BaseFragment {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         row.setPadding(AndroidUtilities.dp(4), AndroidUtilities.dp(10),
                 AndroidUtilities.dp(4), AndroidUtilities.dp(10));
         row.setBackground(rowBackground());
@@ -905,6 +948,8 @@ public class MeowSettingsActivity extends BaseFragment {
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         TextView nameView = new TextView(context);
+        nameView.setGravity(Gravity.RIGHT);
+        nameView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         nameView.setText(name);
         nameView.setTextSize(16);
         nameView.setSingleLine(true);
@@ -912,6 +957,8 @@ public class MeowSettingsActivity extends BaseFragment {
         nameView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
         texts.addView(nameView);
         TextView typeView = new TextView(context);
+        typeView.setGravity(Gravity.RIGHT);
+        typeView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         String subtitle = dialogTypeName(dialogId);
         if (mode == MODE_ALIAS && !alias.isEmpty()) subtitle += " · כינוי: " + alias;
         typeView.setText(subtitle);
@@ -928,7 +975,10 @@ public class MeowSettingsActivity extends BaseFragment {
             chevron.setTextSize(22);
             chevron.setTextColor(getThemedColor(Theme.key_dialogTextHint));
             chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            row.addView(chevron);
+            LinearLayout.LayoutParams chevronParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            chevronParams.setMarginEnd(AndroidUtilities.dp(8));
+            row.addView(chevron, 0, chevronParams);
             row.setContentDescription(name + ", " + subtitle + ". לחץ לעריכת כינוי");
             row.setOnClickListener(v -> showAliasDialog(dialogId, rerender));
         } else {
@@ -938,8 +988,8 @@ public class MeowSettingsActivity extends BaseFragment {
             switchView.setFocusable(false);
             LinearLayout.LayoutParams switchParams = new LinearLayout.LayoutParams(
                     AndroidUtilities.dp(44), AndroidUtilities.dp(28));
-            switchParams.setMarginStart(AndroidUtilities.dp(12));
-            row.addView(switchView, switchParams);
+            switchParams.setMarginEnd(AndroidUtilities.dp(12));
+            row.addView(switchView, 0, switchParams);
             row.setContentDescription(name + ", " + subtitle
                     + (switchView.isChecked() ? ", נבחר" : ", לא נבחר"));
             final String rowSubtitle = subtitle;
@@ -1187,6 +1237,81 @@ public class MeowSettingsActivity extends BaseFragment {
     }
 
     // ---- voice effect ----
+
+    private void showAutoReactDelayPicker() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        final int[] options = {0, 1, 2, 3, 5, 10, 30, 60};
+        String[] labels = new String[options.length];
+        int checked = 0;
+        for (int i = 0; i < options.length; i++) {
+            labels[i] = options[i] + " שניות" + (options[i] == 0 ? " (מיד)" : "");
+            if (options[i] == MeowSettings.autoReactDelaySec()) checked = i;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("זמן השהיית ריאקשן אוטומטי");
+        builder.setSingleChoiceItems(labels, checked, (dialog, which) -> {
+            MeowSettings.setAutoReactDelaySec(options[which]);
+            dialog.dismiss();
+            if (contentLayout != null) buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    private void showUpdateFreqPicker() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("תדירות בדיקת עדכונים");
+        builder.setSingleChoiceItems(UPDATE_FREQ_NAMES, MeowSettings.updateFreq(), (dialog, which) -> {
+            MeowSettings.setUpdateFreq(which);
+            dialog.dismiss();
+            if (contentLayout != null) buildContent(contentLayout.getContext());
+        });
+        builder.setNegativeButton("ביטול", null);
+        showDialog(builder.create());
+    }
+
+    private void manualUpdateCheck() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        Toast.makeText(context, "בודק עדכון…", Toast.LENGTH_SHORT).show();
+        MeowSettings.setLastUpdateCheck(System.currentTimeMillis());
+        MeowUpdateChecker.check((current, latest) -> {
+            Context ctx = getParentActivity();
+            if (ctx == null) return;
+            AlertDialog.Builder builder = new AlertDialog.Builder(ctx);
+            if (latest <= 0) {
+                builder.setTitle("בדיקת עדכון");
+                builder.setMessage("לא הצלחתי לבדוק כרגע. בדוק חיבור לאינטרנט ונסה שוב.");
+                builder.setPositiveButton("סגור", null);
+            } else if (latest > current) {
+                builder.setTitle("יש גרסה חדשה 🎉");
+                builder.setMessage("גרסת קוד " + latest + " יצאה (אצלך מותקנת " + current + ").\nההורדה מהערוץ הרשמי של MeowGram.");
+                builder.setPositiveButton("לערוץ להורדה", (dialog, which) -> openLink(MeowUpdateChecker.CHANNEL_URL));
+                builder.setNegativeButton("אחר כך", null);
+            } else {
+                builder.setTitle("אתה מעודכן ✅");
+                builder.setMessage("מותקנת אצלך הגרסה האחרונה (קוד " + current + ").");
+                builder.setPositiveButton("סגור", null);
+            }
+            showDialog(builder.create());
+        });
+    }
+
+    private void openLink(String url) {
+        try {
+            Browser.openUrl(getParentActivity(), url);
+        } catch (Exception e) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                getParentActivity().startActivity(intent);
+            } catch (Exception ignored) {
+                Toast.makeText(getParentActivity(), url, Toast.LENGTH_LONG).show();
+            }
+        }
+    }
 
     private void showVoiceEffectPicker() {
         Context context = getParentActivity();

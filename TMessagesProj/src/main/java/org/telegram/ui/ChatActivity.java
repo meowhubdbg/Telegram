@@ -2026,6 +2026,44 @@ public class ChatActivity extends BaseFragment implements
         });
         layout.addView(backgroundBox);
 
+        // Per-chat auto-reaction delay override (global default in settings).
+        final TextView delayButton = new TextView(context);
+        delayButton.setTextColor(accentColor);
+        delayButton.setTextSize(16);
+        delayButton.setMinHeight(dp(48));
+        delayButton.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        Runnable refreshDelayLabel = () -> {
+            int override = org.telegram.messenger.MeowSettings.autoReactDelayOverride(currentAccount, did);
+            delayButton.setText(override >= 0
+                    ? "השהיית ריאקשן בצ׳אט הזה: " + override + " שניות"
+                    : "השהיית ריאקשן בצ׳אט הזה: לפי ההגדרה הכללית ("
+                            + org.telegram.messenger.MeowSettings.autoReactDelaySec() + " שניות)");
+        };
+        refreshDelayLabel.run();
+        delayButton.setOnClickListener(v -> {
+            final int[] options = {-1, 0, 1, 2, 3, 5, 10, 30, 60};
+            String[] labels = new String[options.length];
+            int checked = 0;
+            int currentOverride = org.telegram.messenger.MeowSettings.autoReactDelayOverride(currentAccount, did);
+            for (int i = 0; i < options.length; i++) {
+                labels[i] = options[i] < 0
+                        ? "לפי ההגדרה הכללית (" + org.telegram.messenger.MeowSettings.autoReactDelaySec() + " שניות)"
+                        : options[i] + " שניות" + (options[i] == 0 ? " (מיד)" : "");
+                if (options[i] == currentOverride) checked = i;
+            }
+            AlertDialog delayDialog = new AlertDialog.Builder(context, themeDelegate)
+                    .setTitle("השהיית ריאקשן בצ׳אט הזה")
+                    .setSingleChoiceItems(labels, checked, (d, which) -> {
+                        org.telegram.messenger.MeowSettings.setAutoReactDelayOverride(currentAccount, did, options[which]);
+                        refreshDelayLabel.run();
+                        d.dismiss();
+                    })
+                    .setNegativeButton("ביטול", null)
+                    .create();
+            showDialog(delayDialog);
+        });
+        layout.addView(delayButton);
+
         LinearLayout modeRow = new LinearLayout(context);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setPadding(0, dp(4), 0, dp(4));
@@ -2417,7 +2455,7 @@ public class ChatActivity extends BaseFragment implements
         final long did = dialog_id;
         final int account = currentAccount;
         MeowRepeatRun run = new MeowRepeatRun(account, did, text, count,
-                Math.max(1, delaySeconds) * 1000L, !silent, getThreadMessage(),
+                Math.max(0, delaySeconds) * 1000L, !silent, getThreadMessage(),
                 getContext() != null ? getContext().getApplicationContext() : null, this);
         // R4: one run per chat.
         if (meowRepeatRuns.putIfAbsent(run.key(), run) != null) {
@@ -2507,7 +2545,7 @@ public class ChatActivity extends BaseFragment implements
         layout.addView(messageField);
 
         TextView countLabel = new TextView(context);
-        countLabel.setText("כמה פעמים? (1–100)");
+        countLabel.setText("כמה פעמים? (1–10,000)");
         countLabel.setTextColor(textColor);
         countLabel.setPadding(0, dp(14), 0, 0);
         layout.addView(countLabel);
@@ -2520,7 +2558,7 @@ public class ChatActivity extends BaseFragment implements
 
         TextView delayLabel = new TextView(context);
         // Design 54: "השהיה", not "דיליי". R2: minimum 1 second.
-        delayLabel.setText("השהיה בשניות בין שליחה לשליחה (1–60)");
+        delayLabel.setText("השהיה בשניות בין שליחה לשליחה (0–60)");
         delayLabel.setTextColor(textColor);
         delayLabel.setPadding(0, dp(14), 0, 0);
         layout.addView(delayLabel);
@@ -2540,7 +2578,7 @@ public class ChatActivity extends BaseFragment implements
 
         // R6/R1/R4: say the limits up front.
         TextView warning = new TextView(context);
-        warning.setText("אפשר לעצור בכל רגע מתפריט הצ׳אט. שליחה מהירה של הרבה הודעות זהות עלולה להביא הגבלת ספאם מטלגרם. הריצה לא שורדת סגירת האפליקציה.");
+        warning.setText("אפשר לעצור בכל רגע מתפריט הצ׳אט. שים לב: כמות ענקית או השהיה 0 עלולות להביא הגבלת ספאם מטלגרם ואף הגבלת חשבון. הריצה לא שורדת סגירת האפליקציה.");
         warning.setTextColor(hintColor);
         warning.setTextSize(13);
         warning.setPadding(0, dp(10), 0, 0);
@@ -2576,12 +2614,12 @@ public class ChatActivity extends BaseFragment implements
                     Toast.makeText(context, "ההודעה ארוכה מדי (מקסימום 4096 תווים)", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (count < 1 || count > 100) {
-                    Toast.makeText(context, "מספר פעמים חייב להיות בין 1 ל־100", Toast.LENGTH_SHORT).show();
+                if (count < 1 || count > 10000) {
+                    Toast.makeText(context, "מספר פעמים חייב להיות בין 1 ל־10,000", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (delaySeconds < 1 || delaySeconds > 60) {
-                    Toast.makeText(context, "ההשהיה חייבת להיות בין 1 ל־60 שניות", Toast.LENGTH_SHORT).show();
+                if (delaySeconds < 0 || delaySeconds > 60) {
+                    Toast.makeText(context, "ההשהיה חייבת להיות בין 0 ל־60 שניות", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 dialog.dismiss();

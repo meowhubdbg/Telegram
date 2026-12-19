@@ -1622,6 +1622,7 @@ public class MessagesController extends BaseController implements NotificationCe
         });
         addSupportUser();
         MeowAutoReact.ensureInit(currentAccount);
+        MeowUpdateChecker.maybeAutoCheck();
         if (currentAccount == 0) {
             notificationsPreferences = ApplicationLoader.applicationContext.getSharedPreferences("Notifications", Activity.MODE_PRIVATE);
             mainPreferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);

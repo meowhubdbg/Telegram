@@ -73,7 +73,9 @@ public class MeowAutoReact {
             this.message = message;
             this.msgId = message.getId();
             this.groupedId = message.messageOwner != null ? message.messageOwner.grouped_id : 0;
-            this.earliestAt = System.currentTimeMillis() + 1500 + random.nextInt(4500);
+            int delaySec = MeowSettings.effectiveAutoReactDelaySec(account, dialogId);
+            this.earliestAt = System.currentTimeMillis() + delaySec * 1000L
+                    + (delaySec > 0 ? random.nextInt(500) : 0);
         }
 
         String key() {

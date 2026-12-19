@@ -61,6 +61,14 @@ public class MeowSettings {
     public static final String KEY_HIDE_FORWARDED_LABEL = "hide_forwarded_label";
     public static final String KEY_HIDE_SENDER_NAME = "hide_sender_name";
     public static final String KEY_ANTI_DELETE = "anti_delete";
+    public static final String KEY_HIDE_MESSAGE_PREVIEW = "hide_message_preview";
+    public static final String KEY_HIDE_AVATARS_IN_LIST = "hide_avatars_in_list";
+    public static final String KEY_HIDE_PREMIUM_STAR = "hide_premium_star";
+    public static final String KEY_UPDATE_AUTO_CHECK = "update_auto_check";
+    private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
+    private static final String KEY_UPDATE_FREQ = "update_freq";
+    private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
+    private static final String KEY_UPDATE_LAST_NOTIFIED = "update_last_notified";
     private static final String KEY_FAKE_LOCATION_RADIUS = "fake_location_radius";
     private static final String KEY_SAVE_FOLDER_URI = "save_folder_uri";
     private static final String KEY_LAST_SAVE_AS_URI = "last_save_as_uri";
@@ -209,6 +217,85 @@ public class MeowSettings {
     public static boolean hideStoriesRow() { return getBool(KEY_HIDE_STORIES_ROW); }
     public static boolean hideForwardedLabel() { return getBool(KEY_HIDE_FORWARDED_LABEL); }
     public static boolean hideSenderName() { return getBool(KEY_HIDE_SENDER_NAME); }
+    public static boolean hideMessagePreview() { return getBool(KEY_HIDE_MESSAGE_PREVIEW); }
+    public static boolean hideAvatarsInList() { return getBool(KEY_HIDE_AVATARS_IN_LIST); }
+    public static boolean hidePremiumStar() { return getBool(KEY_HIDE_PREMIUM_STAR); }
+
+    /** Automatic update check, on by default (user asked for it). */
+    public static boolean updateAutoCheck() {
+        SharedPreferences p = prefs();
+        return p == null || p.getBoolean(KEY_UPDATE_AUTO_CHECK, true);
+    }
+
+    /** 0 = every launch, 1 = daily, 2 = weekly. */
+    public static int updateFreq() {
+        SharedPreferences p = prefs();
+        int v = p == null ? 1 : p.getInt(KEY_UPDATE_FREQ, 1);
+        return v < 0 || v > 2 ? 1 : v;
+    }
+
+    public static void setUpdateFreq(int v) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt(KEY_UPDATE_FREQ, v < 0 || v > 2 ? 1 : v).apply();
+    }
+
+    public static long lastUpdateCheck() {
+        SharedPreferences p = prefs();
+        return p == null ? 0 : p.getLong(KEY_UPDATE_LAST_CHECK, 0);
+    }
+
+    public static void setLastUpdateCheck(long when) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putLong(KEY_UPDATE_LAST_CHECK, when).apply();
+    }
+
+    public static int lastNotifiedUpdate() {
+        SharedPreferences p = prefs();
+        return p == null ? 0 : p.getInt(KEY_UPDATE_LAST_NOTIFIED, 0);
+    }
+
+    public static void setLastNotifiedUpdate(int code) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt(KEY_UPDATE_LAST_NOTIFIED, code).apply();
+    }
+
+    /** Global default auto-reaction delay in seconds, 0..60, default 3. */
+    public static int autoReactDelaySec() {
+        SharedPreferences p = prefs();
+        int v = p == null ? 3 : p.getInt(KEY_AUTO_REACT_DELAY_SEC, 3);
+        return Math.max(0, Math.min(60, v));
+    }
+
+    public static void setAutoReactDelaySec(int v) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt(KEY_AUTO_REACT_DELAY_SEC, Math.max(0, Math.min(60, v))).apply();
+    }
+
+    /** Per-chat delay override in seconds, or -1 to use the global default. */
+    public static int autoReactDelayOverride(int account, long dialogId) {
+        SharedPreferences p = prefs();
+        if (p == null) return -1;
+        ensureDialogKeysMigrated(p);
+        String key = dialogKey("autoreact_delay:", account, dialogId);
+        if (!p.contains(key)) return -1;
+        int v = p.getInt(key, -1);
+        return v < 0 ? -1 : Math.min(60, v);
+    }
+
+    public static void setAutoReactDelayOverride(int account, long dialogId, int v) {
+        SharedPreferences p = prefs();
+        if (p == null) return;
+        ensureDialogKeysMigrated(p);
+        SharedPreferences.Editor editor = p.edit();
+        if (v < 0) editor.remove(dialogKey("autoreact_delay:", account, dialogId));
+        else editor.putInt(dialogKey("autoreact_delay:", account, dialogId), Math.min(60, v));
+        editor.apply();
+    }
+
+    public static int effectiveAutoReactDelaySec(int account, long dialogId) {
+        int override = autoReactDelayOverride(account, dialogId);
+        return override >= 0 ? override : autoReactDelaySec();
+    }
 
     /** Anti-delete / edit-history master switch. Defaults ON (unlike the rest). */
     public static boolean antiDelete() {
