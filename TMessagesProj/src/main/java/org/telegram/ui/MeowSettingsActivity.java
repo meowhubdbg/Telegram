@@ -1238,6 +1238,14 @@ public class MeowSettingsActivity extends BaseFragment {
 
     // ---- voice effect ----
 
+    private static String[] meowCheckedLabels(String[] labels, int checked) {
+        String[] out = new String[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            out[i] = (i == checked ? "✓ " : "") + labels[i];
+        }
+        return out;
+    }
+
     private void showAutoReactDelayPicker() {
         Context context = getParentActivity();
         if (context == null) return;
@@ -1250,7 +1258,7 @@ public class MeowSettingsActivity extends BaseFragment {
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle("זמן השהיית ריאקשן אוטומטי");
-        builder.setSingleChoiceItems(labels, checked, (dialog, which) -> {
+        builder.setItems(meowCheckedLabels(labels, checked), (dialog, which) -> {
             MeowSettings.setAutoReactDelaySec(options[which]);
             dialog.dismiss();
             if (contentLayout != null) buildContent(contentLayout.getContext());
@@ -1264,7 +1272,7 @@ public class MeowSettingsActivity extends BaseFragment {
         if (context == null) return;
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle("תדירות בדיקת עדכונים");
-        builder.setSingleChoiceItems(UPDATE_FREQ_NAMES, MeowSettings.updateFreq(), (dialog, which) -> {
+        builder.setItems(meowCheckedLabels(UPDATE_FREQ_NAMES, MeowSettings.updateFreq()), (dialog, which) -> {
             MeowSettings.setUpdateFreq(which);
             dialog.dismiss();
             if (contentLayout != null) buildContent(contentLayout.getContext());

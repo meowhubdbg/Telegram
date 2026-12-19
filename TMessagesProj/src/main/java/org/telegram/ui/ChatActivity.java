@@ -1961,6 +1961,14 @@ public class ChatActivity extends BaseFragment implements
     }
 
     // MeowGram: automatic reaction on every new incoming message in this chat.
+    private static String[] meowCheckedLabels(String[] labels, int checked) {
+        String[] out = new String[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            out[i] = (i == checked ? "✓ " : "") + labels[i];
+        }
+        return out;
+    }
+
     private void meowShowAutoReactDialog() {
         Context ctx = getParentActivity();
         if (ctx == null) {
@@ -2053,7 +2061,7 @@ public class ChatActivity extends BaseFragment implements
             }
             AlertDialog delayDialog = new AlertDialog.Builder(context, themeDelegate)
                     .setTitle("השהיית ריאקשן בצ׳אט הזה")
-                    .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    .setItems(meowCheckedLabels(labels, checked), (d, which) -> {
                         org.telegram.messenger.MeowSettings.setAutoReactDelayOverride(currentAccount, did, options[which]);
                         refreshDelayLabel.run();
                         d.dismiss();
