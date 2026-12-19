@@ -221,6 +221,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "בלי הפעלה אוטומטית של GIF וסרטונים",
                 "GIF וסרטונים בצ׳אט לא יתנגנו לבד, רק בלחיצה שלך",
                 MeowSettings.KEY_NO_AUTOPLAY_MEDIA);
+        addToggle(context, "הסתרת שורת הסטורי ברשימת הצ׳אטים",
+                "שורת הסטורי למעלה לא תופיע ברשימת הצ׳אטים (אפשר עדיין לצפות בסטורי מהפרופיל)",
+                MeowSettings.KEY_HIDE_STORIES_ROW);
+        addToggle(context, "הסתרת ״הועבר מ־״ מעל הודעות",
+                "מעל הודעה שהועברה לא יופיע ממי היא הועברה, רק תוכן ההודעה",
+                MeowSettings.KEY_HIDE_FORWARDED_LABEL);
+        addToggle(context, "הסתרת שם השולח מעל הודעות",
+                "בקבוצות ובערוצים לא יופיע שם השולח מעל כל הודעה, למסך נקי יותר",
+                MeowSettings.KEY_HIDE_SENDER_NAME);
         addToggle(context, "כינויים מקומיים",
                 "שמות חלופיים לצ׳אטים, רק במכשיר הזה",
                 MeowSettings.KEY_ALIASES);

@@ -16086,7 +16086,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             viaWidth = (int) Math.ceil(Theme.chat_replyNamePaint.measureText(viaString, 0, viaString.length()));
         }
 
-        boolean needAuthorName = isNeedAuthorName();
+        boolean needAuthorName = isNeedAuthorName() && !org.telegram.messenger.MeowSettings.hideSenderName();
         boolean viaBot = (messageObject.messageOwner.fwd_from == null || messageObject.type == MessageObject.TYPE_MUSIC) && viaUsername != null;
         boolean viaGuestBot = messageObject.messageOwner.guestchat_via_from != null;
         if (!hasPsaHint && (needAuthorName || viaBot || viaGuestBot)) {
@@ -16339,7 +16339,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         }
         final int namesOffsetBeforeForwardAndReply = namesOffset;
-        if (messageObject.type == MessageObject.TYPE_STORY || (drawForwardedName && messageObject.needDrawForwarded() && (currentPosition == null || currentPosition.minY == 0))) {
+        if (messageObject.type == MessageObject.TYPE_STORY || (drawForwardedName && !org.telegram.messenger.MeowSettings.hideForwardedLabel() && messageObject.needDrawForwarded() && (currentPosition == null || currentPosition.minY == 0))) {
             if (messageObject.type != MessageObject.TYPE_STORY && messageObject.messageOwner.fwd_from.from_name != null) {
                 currentForwardName = messageObject.messageOwner.fwd_from.from_name;
             }
