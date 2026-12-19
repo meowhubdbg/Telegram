@@ -942,11 +942,12 @@ public class MeowSettingsActivity extends BaseFragment {
             row.addView(switchView, switchParams);
             row.setContentDescription(name + ", " + subtitle
                     + (switchView.isChecked() ? ", נבחר" : ", לא נבחר"));
+            final String rowSubtitle = subtitle;
             switchView.setOnCheckedChangeListener((view, isChecked) -> {
                 if (mode == MODE_GHOST) MeowSettings.setGhostDialog(currentAccount, dialogId, isChecked);
                 else if (mode == MODE_TYPING_HIDDEN) MeowSettings.setTypingHiddenDialog(currentAccount, dialogId, isChecked);
                 else if (mode == MODE_LOCKED) MeowSettings.setLockedDialog(currentAccount, dialogId, isChecked);
-                row.setContentDescription(name + ", " + subtitle + (isChecked ? ", נבחר" : ", לא נבחר"));
+                row.setContentDescription(name + ", " + rowSubtitle + (isChecked ? ", נבחר" : ", לא נבחר"));
                 countView.setText(pickerSubtitle(mode));
             });
             row.setOnClickListener(v -> switchView.setChecked(!switchView.isChecked(), true));
