@@ -2331,6 +2331,9 @@ public class ChatActivity extends BaseFragment implements
         int attempted;
         int confirmed;
         int errors;
+        long pausedUntilMs;
+        long lastProgressMs = System.currentTimeMillis();
+        long lastFloodToastMs;
         boolean cancelled;
         boolean finished;
         Runnable next;
@@ -2409,6 +2412,13 @@ public class ChatActivity extends BaseFragment implements
         if (run.cancelled || run.finished) {
             return;
         }
+        // Flood pause: wait and continue instead of dying silently.
+        long pauseLeft = run.pausedUntilMs - System.currentTimeMillis();
+        if (pauseLeft > 0) {
+            run.next = () -> meowRepeatStep(run);
+            AndroidUtilities.runOnUIThread(run.next, pauseLeft);
+            return;
+        }
         // R1/R3: stop if the account was logged out / switched away.
         if (UserConfig.getInstance(run.account).getClientUserId() == 0) {
             meowRepeatFinish(run, "השליחה החוזרת נעצרה: החשבון התנתק (נשלחו "
@@ -2451,12 +2461,33 @@ public class ChatActivity extends BaseFragment implements
             run.next = () -> meowRepeatStep(run);
             AndroidUtilities.runOnUIThread(run.next, run.delayMs);
         } else {
-            // Give confirmations a moment to arrive before reporting (R3).
-            run.next = () -> meowRepeatFinish(run, "השליחה החוזרת הסתיימה: נשלחו "
+            // MeowGram fix: wait for real server confirmations before the
+            // summary. A fixed 3s grace reported "100 of 500" while the
+            // server was still confirming the queued sends.
+            meowRepeatWaitConfirmations(run);
+        }
+    }
+
+    private void meowRepeatWaitConfirmations(MeowRepeatRun run) {
+        if (run.cancelled || run.finished) {
+            return;
+        }
+        if (run.confirmed + run.errors >= run.count) {
+            meowRepeatFinish(run, "השליחה החוזרת הסתיימה: נשלחו "
                     + run.confirmed + " מתוך " + run.count
                     + (run.errors > 0 ? " (" + run.errors + " נכשלו)" : ""));
-            AndroidUtilities.runOnUIThread(run.next, 3000);
+            return;
         }
+        if (System.currentTimeMillis() - run.lastProgressMs > 120000) {
+            int pending = run.count - run.confirmed - run.errors;
+            meowRepeatFinish(run, "השליחה החוזרת נעצרה: נשלחו " + run.confirmed
+                    + " מתוך " + run.count + " (" + pending
+                    + " לא אושרו מהשרת, אולי הגבלת ספאם)"
+                    + (run.errors > 0 ? ", " + run.errors + " נכשלו" : ""));
+            return;
+        }
+        run.next = () -> meowRepeatWaitConfirmations(run);
+        AndroidUtilities.runOnUIThread(run.next, 2000);
     }
 
     private void meowStartRepeatSend(String text, int count, int delaySeconds, boolean silent) {
@@ -2488,6 +2519,7 @@ public class ChatActivity extends BaseFragment implements
                                 && msg.date >= run.startedAtSec - 5
                                 && run.confirmed < run.attempted) {
                             run.confirmed++;
+                            run.lastProgressMs = System.currentTimeMillis();
                             meowRepeatUpdateUi(run);
                             if (run.attempted >= run.count && run.confirmed >= run.count) {
                                 meowRepeatFinish(run, "השליחה החוזרת הסתיימה: נשלחו "
@@ -2496,11 +2528,23 @@ public class ChatActivity extends BaseFragment implements
                         }
                     }
                 } else if (id == NotificationCenter.messageSendError
-                        && run.attempted > run.confirmed) {
+                        && run.attempted > run.confirmed + run.errors) {
                     run.errors++;
-                    // R2: repeated send errors (flood/slowmode/blocked) stop
-                    // the run instead of hammering the server.
-                    if (run.errors >= 3) {
+                    run.lastProgressMs = System.currentTimeMillis();
+                    meowRepeatUpdateUi(run);
+                    // Flood/slowmode: pause stepping and continue after the
+                    // wait instead of stopping silently. Only give up when
+                    // almost everything is failing.
+                    if (run.attempted < run.count) {
+                        run.pausedUntilMs = System.currentTimeMillis() + 30000;
+                        long now = System.currentTimeMillis();
+                        if (now - run.lastFloodToastMs > 60000) {
+                            run.lastFloodToastMs = now;
+                            meowRepeatToast(run, "השרת מגביל שליחה כרגע — ממתין 30 שניות וממשיך (נשלחו "
+                                    + run.confirmed + " מתוך " + run.count + ")");
+                        }
+                    }
+                    if (run.errors >= 20 && run.confirmed == 0) {
                         meowRepeatFinish(run, "השליחה החוזרת נעצרה בגלל שגיאות שליחה "
                                 + "(אולי הגבלת ספאם): נשלחו " + run.confirmed
                                 + " מתוך " + run.count);
