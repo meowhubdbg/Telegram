@@ -21814,7 +21814,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         }
         long dialogId = currentMessageObject.getDialogId();
         meowDeleted = MeowHistory.isDeleted(currentAccount, dialogId, currentMessageObject.getId());
-        meowHasHistory = MeowHistory.hasHistory(currentAccount, dialogId, currentMessageObject.getId());
+        meowHasHistory = MeowHistory.hasRealHistory(currentAccount, dialogId, currentMessageObject.getId(),
+                currentMessageObject.messageOwner != null ? currentMessageObject.messageOwner.message : null);
     }
 
     /** Trash (deleted) / pencil (edited, tappable) icons just left of the message time. */

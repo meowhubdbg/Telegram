@@ -644,7 +644,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 cursor.dispose();
                 if (messageId != 0) {
                     if (isReactions) {
-                        getMessagesStorage().markMessageReactionsAsRead(dialogId, topicId, messageId);
+                        meowMarkMessageReactionsAsRead(dialogId, topicId, messageId);
                     }
                     if (isVotes) {
                         getMessagesStorage().markMessagePollVotesAsRead(dialogId, topicId, messageId);
@@ -18109,17 +18109,21 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (meowOldMessage == null) {
                         meowOldMessage = getMessagesStorage().getMessage(message.dialog_id, message.id);
                     }
-                    if (meowOldMessage != null) {
+                    // MeowGram fix: only a real edit records history. Updates
+                    // that merely re-deliver the message (reaction spam, link
+                    // preview resolving, entities appearing) keep the same
+                    // edit_date and must not create a fake "previous version"
+                    // identical to the current text with a pencil icon.
+                    if (meowOldMessage != null && message.edit_date > meowOldMessage.edit_date) {
                         String meowOldText = meowOldMessage.message;
                         boolean meowTextChanged = meowOldText != null
-                                && !MeowHistory.strip(meowOldText).equals(MeowHistory.strip(message.message));
+                                && !MeowHistory.strip(meowOldText).trim().equals(MeowHistory.strip(message.message).trim());
                         if (meowTextChanged) {
                             MeowHistory.recordEdit(currentAccount, message.dialog_id, message.id, meowOldText, message.message);
                         } else if (!meowMediaSignature(meowOldMessage).equals(meowMediaSignature(message))) {
-                            // P32: media/entities/poll changed without a text change.
-                            String version = meowOldText != null && !meowOldText.isEmpty()
-                                    ? meowOldText : "[המדיה או הקישורים בהודעה הוחלפו]";
-                            MeowHistory.recordVersion(currentAccount, message.dialog_id, message.id, version);
+                            // P32: media/entities/poll changed without a text
+                            // change. Record a note, never the identical text.
+                            MeowHistory.recordVersion(currentAccount, message.dialog_id, message.id, "[המדיה או הקישורים בהודעה הוחלפו]");
                         }
                     }
                 }
@@ -20242,6 +20246,80 @@ public class MessagesController extends BaseController implements NotificationCe
             }
         }
         return false;
+    }
+
+    /**
+     * MeowGram fix: mark one message's reactions as seen AND keep the
+     * in-memory dialog counter in sync (storage decrements the DB counter).
+     * Without this the badge only ever grew: every re-delivered reaction
+     * update for an already-seen message added +1 again.
+     */
+    public void meowMarkMessageReactionsAsRead(long dialogId, long topicId, int messageId) {
+        if (topicId == 0) {
+            TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+            if (dialog != null && dialog.unread_reactions_count > 0) {
+                dialog.unread_reactions_count--;
+            }
+        }
+        getMessagesStorage().markMessageReactionsAsRead(dialogId, topicId, messageId);
+    }
+
+    private static final java.util.HashMap<Long, Long> meowReconcileAt = new java.util.HashMap<>();
+
+    /**
+     * MeowGram fix: clean a stuck inflated unread-reactions badge. If the
+     * local counter says unread reactions exist but no message is locally
+     * marked unread, ask the server; if it also has none, reset locally and
+     * on the server. Legit unread reactions (local rows or server results)
+     * are never cleared. Throttled per dialog, skipped for ghost/manual.
+     */
+    public void meowReconcileUnreadReactions(long dialogId, long topicId) {
+        if (topicId != 0 || dialogId == 0 || meowShouldSuppressRead(dialogId)) {
+            return;
+        }
+        TLRPC.Dialog dialog = dialogs_dict.get(dialogId);
+        if (dialog == null || dialog.unread_reactions_count <= 0) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        synchronized (meowReconcileAt) {
+            Long last = meowReconcileAt.get(dialogId);
+            if (last != null && now - last < 60000) {
+                return;
+            }
+            meowReconcileAt.put(dialogId, now);
+        }
+        getMessagesStorage().getStorageQueue().postRunnable(() -> {
+            int localUnread = 0;
+            try {
+                SQLiteCursor cursor = getMessagesStorage().getDatabase().queryFinalized(String.format(Locale.US, "SELECT COUNT(*) FROM reaction_mentions WHERE state = 1 AND dialog_id = %d", dialogId));
+                if (cursor.next()) {
+                    localUnread = cursor.intValue(0);
+                }
+                cursor.dispose();
+            } catch (Exception ignored) {
+                return;
+            }
+            if (localUnread > 0) {
+                return; // genuinely unread reactions are known locally
+            }
+            TLRPC.TL_messages_getUnreadReactions req = new TLRPC.TL_messages_getUnreadReactions();
+            req.peer = getInputPeer(dialogId);
+            req.limit = 1;
+            req.add_offset = 0;
+            if (req.peer == null) {
+                return;
+            }
+            getConnectionsManager().sendRequest(req, (response, error) -> {
+                if (error == null && response instanceof TLRPC.messages_Messages
+                        && ((TLRPC.messages_Messages) response).messages.isEmpty()) {
+                    AndroidUtilities.runOnUIThread(() -> {
+                        markReactionsAsRead(dialogId, 0);
+                        getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, 0L, 0, null);
+                    });
+                }
+            });
+        });
     }
 
     public void markReactionsAsRead(long dialogId, long topicId) {

@@ -20057,15 +20057,40 @@ public class MessagesStorage extends BaseController {
                 if (isTopic && topicId == 0) {
                     continue;
                 }
+                // MeowGram fix: marking a reaction/poll-vote as seen must also
+                // decrement the dialog counter. Before, only the UI count went
+                // down while dialogs.unread_reactions kept every +1, so each
+                // re-delivered update for an already-seen message inflated the
+                // badge forever (9 -> 52 in minutes during reaction spam).
+                final String meowCounterField = updateReactions ? "unread_reactions" : "unread_poll_votes";
                 if (!isTopic) {
+                    int meowWasUnread = 0;
+                    SQLiteCursor meowCursor = database.queryFinalized(String.format(Locale.US, "SELECT state FROM %s WHERE message_id = %d AND dialog_id = %d", tableMentionsForDialogs, messageId, dialogId));
+                    if (meowCursor.next()) {
+                        meowWasUnread = meowCursor.intValue(0);
+                    }
+                    meowCursor.dispose();
                     state = getMessagesStorage().getDatabase().executeFast(String.format(Locale.ENGLISH, "UPDATE %s SET state = 0 WHERE message_id = ? AND dialog_id = ?", tableMentionsForDialogs));
                     state.bindInteger(1, messageId);
                     state.bindLong(2, dialogId);
                     state.step();
                     state.dispose();
                     state = null;
+                    if (meowWasUnread == 1) {
+                        state = database.executeFast(String.format(Locale.ENGLISH, "UPDATE dialogs SET %s = MAX(%s - 1, 0) WHERE did = ?", meowCounterField, meowCounterField));
+                        state.bindLong(1, dialogId);
+                        state.step();
+                        state.dispose();
+                        state = null;
+                    }
                     cursor = database.queryFinalized(String.format(Locale.US, "SELECT data FROM messages_v2 WHERE uid = %d AND mid = %d", dialogId, messageId));
                 } else {
+                    int meowWasUnread = 0;
+                    SQLiteCursor meowCursor = database.queryFinalized(String.format(Locale.US, "SELECT state FROM %s WHERE message_id = %d AND dialog_id = %d AND topic_id = %d", tableMentionsForTopics, messageId, dialogId, topicId));
+                    if (meowCursor.next()) {
+                        meowWasUnread = meowCursor.intValue(0);
+                    }
+                    meowCursor.dispose();
                     state = getMessagesStorage().getDatabase().executeFast(String.format(Locale.ENGLISH, "UPDATE %s SET state = 0 WHERE message_id = ? AND dialog_id = ? AND topic_id = ? ", tableMentionsForTopics));
                     state.bindInteger(1, messageId);
                     state.bindLong(2, dialogId);
@@ -20073,6 +20098,14 @@ public class MessagesStorage extends BaseController {
                     state.step();
                     state.dispose();
                     state = null;
+                    if (meowWasUnread == 1) {
+                        state = database.executeFast(String.format(Locale.ENGLISH, "UPDATE topics SET %s = MAX(%s - 1, 0) WHERE did = ? AND topic_id = ?", meowCounterField, meowCounterField));
+                        state.bindLong(1, dialogId);
+                        state.bindLong(2, topicId);
+                        state.step();
+                        state.dispose();
+                        state = null;
+                    }
                     cursor = database.queryFinalized(String.format(Locale.US, "SELECT data FROM messages_topics WHERE uid = %d AND mid = %d", dialogId, messageId));
                 }
                 TLRPC.Message message = null;

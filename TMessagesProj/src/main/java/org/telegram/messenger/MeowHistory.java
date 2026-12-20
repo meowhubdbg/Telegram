@@ -162,6 +162,57 @@ public class MeowHistory {
         return p != null && p.contains(historyKey(dialogId, mid));
     }
 
+    private static String pruneCacheKey;
+    private static boolean pruneCacheResult;
+
+    /**
+     * True if this message has real previous versions, cleaning up fake
+     * records written by older builds (a "previous version" identical to the
+     * current text, or consecutive duplicates). If nothing real remains the
+     * record is removed, so no pencil is shown for an edit that never was.
+     */
+    public static synchronized boolean hasRealHistory(int account, long dialogId, int mid, String currentText) {
+        if (dialogId == 0 || mid == 0) {
+            return false;
+        }
+        String current = strip(currentText).trim();
+        String cacheKey = account + ":" + dialogId + ":" + mid + ":" + current.hashCode();
+        if (cacheKey.equals(pruneCacheKey)) {
+            return pruneCacheResult;
+        }
+        boolean result = false;
+        SharedPreferences p = prefs(account);
+        if (p != null && p.contains(historyKey(dialogId, mid))) {
+            ArrayList<String> history = readHistory(p, dialogId, mid);
+            ArrayList<String> cleaned = new ArrayList<>();
+            for (String version : history) {
+                String v = strip(version).trim();
+                if (v.isEmpty() || v.equals(current)) {
+                    continue;
+                }
+                if (!cleaned.isEmpty() && cleaned.get(cleaned.size() - 1).trim().equals(v)) {
+                    continue;
+                }
+                cleaned.add(version);
+            }
+            if (cleaned.isEmpty()) {
+                p.edit().remove(historyKey(dialogId, mid)).apply();
+            } else {
+                if (cleaned.size() != history.size()) {
+                    JSONArray array = new JSONArray();
+                    for (String version : cleaned) {
+                        array.put(version);
+                    }
+                    p.edit().putString(historyKey(dialogId, mid), array.toString()).apply();
+                }
+                result = true;
+            }
+        }
+        pruneCacheKey = cacheKey;
+        pruneCacheResult = result;
+        return result;
+    }
+
     /** Previous versions of this message, oldest first. Empty if none. */
     public static ArrayList<String> history(int account, long dialogId, int mid) {
         SharedPreferences p = prefs(account);
@@ -199,7 +250,7 @@ public class MeowHistory {
         pruneIfNeeded(p);
         String oldClean = strip(oldText);
         String newClean = strip(newText);
-        if (oldClean.isEmpty() || oldClean.equals(newClean)) {
+        if (oldClean.trim().isEmpty() || oldClean.trim().equals(newClean.trim())) {
             return;
         }
         appendVersion(p, dialogId, mid, oldClean);
