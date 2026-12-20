@@ -429,6 +429,9 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת תמונות פרופיל ברשימת הצ׳אטים",
                 "במקום תמונת פרופיל יופיעו אותיות ראשונות על רקע צבעוני, כמו בצ׳אט בלי תמונה",
                 MeowSettings.KEY_HIDE_AVATARS_IN_LIST);
+        addToggle(context, "עיצוב זכוכית",
+                "מראה זכוכית שקופה עם טשטוש אמיתי לסרגלים, לשורת ההודעה, לתפריטים ולדיאלוגים, כמו באייפון. עלול לצרוך קצת יותר סוללה. אם לא רואים שינוי מיד, סגור ופתח את הצ׳אט",
+                MeowSettings.KEY_GLASS_DESIGN);
         addToggle(context, "הסתרת כוכב פרימיום ברשימה",
                 "כוכב הפרימיום ליד שמות ברשימת הצ׳אטים לא יופיע (סטטוס אימוג׳י אישי עדיין יופיע)",
                 MeowSettings.KEY_HIDE_PREMIUM_STAR);

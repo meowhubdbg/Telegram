@@ -65,6 +65,7 @@ public class MeowSettings {
     public static final String KEY_HIDE_AVATARS_IN_LIST = "hide_avatars_in_list";
     public static final String KEY_HIDE_PREMIUM_STAR = "hide_premium_star";
     public static final String KEY_UPDATE_AUTO_CHECK = "update_auto_check";
+    public static final String KEY_GLASS_DESIGN = "glass_design";
     private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
     private static final String KEY_UPDATE_FREQ = "update_freq";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
@@ -111,6 +112,9 @@ public class MeowSettings {
             return;
         }
         p.edit().putBoolean(key, v).apply();
+        if (KEY_GLASS_DESIGN.equals(key)) {
+            applyGlassDesign(v);
+        }
     }
 
     public static boolean hideOnline() {
@@ -220,6 +224,26 @@ public class MeowSettings {
     public static boolean hideMessagePreview() { return getBool(KEY_HIDE_MESSAGE_PREVIEW); }
     public static boolean hideAvatarsInList() { return getBool(KEY_HIDE_AVATARS_IN_LIST); }
     public static boolean hidePremiumStar() { return getBool(KEY_HIDE_PREMIUM_STAR); }
+    public static boolean glassDesign() { return getBool(KEY_GLASS_DESIGN); }
+
+    /**
+     * Liquid-glass design: drives Telegram's own glass engine (real blur
+     * behind the chat bars, message input, menus and dialogs where the
+     * upstream blurred-background providers are used). Turning it on also
+     * enables chat blur, which the glass needs; turning it off removes
+     * only the glass flag and leaves the user's blur choice alone.
+     */
+    public static void applyGlassDesign(boolean on) {
+        try {
+            if (on) {
+                LiteMode.toggleFlag(LiteMode.FLAG_LIQUID_GLASS | LiteMode.FLAG_CHAT_BLUR, true);
+            } else {
+                LiteMode.toggleFlag(LiteMode.FLAG_LIQUID_GLASS, false);
+            }
+            org.telegram.utils.glass.GlassEngine.getCurrentGlassSettings();
+        } catch (Exception ignored) {
+        }
+    }
 
     /** Automatic update check, on by default (user asked for it). */
     public static boolean updateAutoCheck() {
