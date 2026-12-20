@@ -8153,6 +8153,15 @@ public class MessagesController extends BaseController implements NotificationCe
     }
 
     public void deleteDialog(final long did, int onlyHistory, boolean revoke) {
+        // MeowGram fix: deleting a chat / clearing its history must reset
+        // the unread-reactions counter locally and on the server (through
+        // the ghost/manual gate inside markReactionsAsRead). Before, the
+        // server kept ~50 unread reactions from the deleted history and
+        // the badge jumped straight back on the first new reaction.
+        if (onlyHistory == 0 || onlyHistory == 1 || onlyHistory == 3) {
+            markReactionsAsRead(did, 0);
+            markPollVotesAsRead(did, 0);
+        }
         deleteDialog(did, 1, onlyHistory, 0, revoke, null, 0);
     }
 
@@ -20305,19 +20314,49 @@ public class MessagesController extends BaseController implements NotificationCe
             }
             TLRPC.TL_messages_getUnreadReactions req = new TLRPC.TL_messages_getUnreadReactions();
             req.peer = getInputPeer(dialogId);
-            req.limit = 1;
+            req.limit = 100;
             req.add_offset = 0;
             if (req.peer == null) {
                 return;
             }
             getConnectionsManager().sendRequest(req, (response, error) -> {
-                if (error == null && response instanceof TLRPC.messages_Messages
-                        && ((TLRPC.messages_Messages) response).messages.isEmpty()) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        markReactionsAsRead(dialogId, 0);
-                        getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, 0L, 0, null);
-                    });
+                if (error != null || !(response instanceof TLRPC.messages_Messages)) {
+                    return;
                 }
+                ArrayList<Integer> unreadIds = new ArrayList<>();
+                for (TLRPC.Message m : ((TLRPC.messages_Messages) response).messages) {
+                    if (m != null && !(m instanceof TLRPC.TL_messageEmpty)) {
+                        unreadIds.add(m.id);
+                    }
+                }
+                Runnable reset = () -> AndroidUtilities.runOnUIThread(() -> {
+                    markReactionsAsRead(dialogId, 0);
+                    getNotificationCenter().postNotificationName(NotificationCenter.dialogsUnreadReactionsCounterChanged, dialogId, 0L, 0, null);
+                });
+                if (unreadIds.isEmpty()) {
+                    reset.run();
+                    return;
+                }
+                // Phantom check: unread reactions left over from a deleted
+                // chat/history point at messages that no longer exist.
+                // Only reset if the server confirms none of them exist;
+                // genuinely unread reactions on real messages stay.
+                if (dialogId < 0 && ChatObject.isChannel(-dialogId, currentAccount)) {
+                    return;
+                }
+                TLRPC.TL_messages_getMessages check = new TLRPC.TL_messages_getMessages();
+                check.id.addAll(unreadIds);
+                getConnectionsManager().sendRequest(check, (checkResponse, checkError) -> {
+                    if (checkError != null || !(checkResponse instanceof TLRPC.messages_Messages)) {
+                        return;
+                    }
+                    for (TLRPC.Message m : ((TLRPC.messages_Messages) checkResponse).messages) {
+                        if (m != null && !(m instanceof TLRPC.TL_messageEmpty)) {
+                            return; // at least one real unread reaction
+                        }
+                    }
+                    reset.run();
+                });
             });
         });
     }

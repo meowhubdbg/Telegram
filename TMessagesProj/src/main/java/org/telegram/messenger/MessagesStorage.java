@@ -5239,6 +5239,13 @@ public class MessagesStorage extends BaseController {
                 }
 
                 if (messagesOnly == 0 || messagesOnly == 3) {
+                    // MeowGram fix: a deleted chat must not keep phantom
+                    // unread-reaction marks; they resurfaced as a badge of
+                    // 50 on the first new reaction after re-creating the chat.
+                    database.executeFast("DELETE FROM reaction_mentions WHERE dialog_id = " + did).stepThis().dispose();
+                    database.executeFast("DELETE FROM reaction_mentions_topics WHERE dialog_id = " + did).stepThis().dispose();
+                    database.executeFast("DELETE FROM poll_votes_mentions WHERE dialog_id = " + did).stepThis().dispose();
+                    database.executeFast("DELETE FROM poll_votes_mentions_topics WHERE dialog_id = " + did).stepThis().dispose();
                     database.executeFast("DELETE FROM dialogs WHERE did = " + did).stepThis().dispose();
                     database.executeFast("DELETE FROM chat_pinned_v2 WHERE uid = " + did).stepThis().dispose();
                     database.executeFast("DELETE FROM chat_pinned_count WHERE uid = " + did).stepThis().dispose();
@@ -5306,7 +5313,15 @@ public class MessagesStorage extends BaseController {
                     return;
                 }
 
-                database.executeFast("UPDATE dialogs SET unread_count = 0, unread_count_i = 0 WHERE did = " + did).stepThis().dispose();
+                // MeowGram fix: clearing history also clears the unread
+                // reactions/poll-votes counters and their mention rows,
+                // otherwise the old count jumps back on the next reaction.
+                database.executeFast("UPDATE dialogs SET unread_count = 0, unread_count_i = 0, unread_reactions = 0, unread_poll_votes = 0 WHERE did = " + did).stepThis().dispose();
+                database.executeFast("UPDATE topics SET unread_reactions = 0, unread_poll_votes = 0 WHERE did = " + did).stepThis().dispose();
+                database.executeFast("DELETE FROM reaction_mentions WHERE dialog_id = " + did).stepThis().dispose();
+                database.executeFast("DELETE FROM reaction_mentions_topics WHERE dialog_id = " + did).stepThis().dispose();
+                database.executeFast("DELETE FROM poll_votes_mentions WHERE dialog_id = " + did).stepThis().dispose();
+                database.executeFast("DELETE FROM poll_votes_mentions_topics WHERE dialog_id = " + did).stepThis().dispose();
                 database.executeFast("DELETE FROM messages_v2 WHERE uid = " + did).stepThis().dispose();
                 database.executeFast("DELETE FROM widget_state WHERE uid = " + did).stepThis().dispose();
                 database.executeFast("DELETE FROM widget_heights WHERE uid = " + did).stepThis().dispose();
