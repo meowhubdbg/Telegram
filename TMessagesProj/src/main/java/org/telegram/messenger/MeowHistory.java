@@ -172,6 +172,14 @@ public class MeowHistory {
      * record is removed, so no pencil is shown for an edit that never was.
      */
     public static synchronized boolean hasRealHistory(int account, long dialogId, int mid, String currentText) {
+        try {
+            return hasRealHistoryInternal(account, dialogId, mid, currentText);
+        } catch (Throwable ignored) {
+            return false; // corrupted local history must never crash chat opening
+        }
+    }
+
+    private static boolean hasRealHistoryInternal(int account, long dialogId, int mid, String currentText) {
         if (dialogId == 0 || mid == 0) {
             return false;
         }

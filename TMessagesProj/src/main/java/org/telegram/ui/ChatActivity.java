@@ -10046,7 +10046,10 @@ public class ChatActivity extends BaseFragment implements
                 updateReactionsMentionButton(false);
                 updatePollVotesMentionButton(false);
                 // MeowGram fix: clear a stuck inflated reactions badge.
-                getMessagesController().meowReconcileUnreadReactions(dialog_id, getTopicId());
+                try {
+                    getMessagesController().meowReconcileUnreadReactions(dialog_id, getTopicId());
+                } catch (Throwable ignored) {
+                }
             }
         }
 

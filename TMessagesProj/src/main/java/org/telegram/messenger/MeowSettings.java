@@ -102,8 +102,66 @@ public class MeowSettings {
     // ---- feature toggles (all default off) ----
 
     public static boolean getBool(String key) {
-        SharedPreferences p = prefs();
-        return p != null && key != null && p.getBoolean(key, false);
+        try {
+            SharedPreferences p = prefs();
+            return p != null && key != null && p.getBoolean(key, false);
+        } catch (Throwable ignored) {
+            return false; // corrupted/wrong-type local value must never crash startup
+        }
+    }
+
+    // ---- startup crash guard (7446) ----
+    // If the previous process died during startup (marker never cleared),
+    // this launch runs in safe mode: glass design is forced off (including
+    // the persisted LiteMode flags) and update check / auto-react init are
+    // skipped, so a bad local state cannot crash-loop the app forever.
+    private static final String KEY_STARTUP_PENDING = "startup_pending_v1";
+    private static volatile boolean startupGuardChecked;
+    private static volatile boolean safeModeThisLaunch;
+
+    public static synchronized boolean beginStartupGuard() {
+        if (startupGuardChecked) {
+            return safeModeThisLaunch;
+        }
+        startupGuardChecked = true;
+        try {
+            SharedPreferences p = prefs();
+            if (p == null) {
+                return false;
+            }
+            boolean previousCrashed = false;
+            try {
+                previousCrashed = p.getBoolean(KEY_STARTUP_PENDING, false);
+            } catch (Throwable ignored) {
+            }
+            safeModeThisLaunch = previousCrashed;
+            SharedPreferences.Editor editor = p.edit().putBoolean(KEY_STARTUP_PENDING, true);
+            if (previousCrashed) {
+                editor.putBoolean(KEY_GLASS_DESIGN, false);
+            }
+            editor.commit();
+            if (previousCrashed) {
+                try {
+                    LiteMode.toggleFlag(LiteMode.FLAG_LIQUID_GLASS | LiteMode.FLAG_CHAT_BLUR, false);
+                } catch (Throwable ignored) {
+                }
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                try {
+                    SharedPreferences prefs = prefs();
+                    if (prefs != null) {
+                        prefs.edit().putBoolean(KEY_STARTUP_PENDING, false).apply();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }, 15000);
+        } catch (Throwable ignored) {
+        }
+        return safeModeThisLaunch;
+    }
+
+    public static boolean safeModeThisLaunch() {
+        return safeModeThisLaunch;
     }
 
     public static void setBool(String key, boolean v) {
@@ -241,21 +299,29 @@ public class MeowSettings {
                 LiteMode.toggleFlag(LiteMode.FLAG_LIQUID_GLASS, false);
             }
             org.telegram.utils.glass.GlassEngine.getCurrentGlassSettings();
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
     /** Automatic update check, on by default (user asked for it). */
     public static boolean updateAutoCheck() {
-        SharedPreferences p = prefs();
-        return p == null || p.getBoolean(KEY_UPDATE_AUTO_CHECK, true);
+        try {
+            SharedPreferences p = prefs();
+            return p == null || p.getBoolean(KEY_UPDATE_AUTO_CHECK, true);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** 0 = every launch, 1 = daily, 2 = weekly. */
     public static int updateFreq() {
-        SharedPreferences p = prefs();
-        int v = p == null ? 1 : p.getInt(KEY_UPDATE_FREQ, 1);
-        return v < 0 || v > 2 ? 1 : v;
+        try {
+            SharedPreferences p = prefs();
+            int v = p == null ? 1 : p.getInt(KEY_UPDATE_FREQ, 1);
+            return v < 0 || v > 2 ? 1 : v;
+        } catch (Throwable ignored) {
+            return 1;
+        }
     }
 
     public static void setUpdateFreq(int v) {
@@ -264,8 +330,12 @@ public class MeowSettings {
     }
 
     public static long lastUpdateCheck() {
-        SharedPreferences p = prefs();
-        return p == null ? 0 : p.getLong(KEY_UPDATE_LAST_CHECK, 0);
+        try {
+            SharedPreferences p = prefs();
+            return p == null ? 0 : p.getLong(KEY_UPDATE_LAST_CHECK, 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     public static void setLastUpdateCheck(long when) {
@@ -274,8 +344,12 @@ public class MeowSettings {
     }
 
     public static int lastNotifiedUpdate() {
-        SharedPreferences p = prefs();
-        return p == null ? 0 : p.getInt(KEY_UPDATE_LAST_NOTIFIED, 0);
+        try {
+            SharedPreferences p = prefs();
+            return p == null ? 0 : p.getInt(KEY_UPDATE_LAST_NOTIFIED, 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     public static void setLastNotifiedUpdate(int code) {
@@ -285,9 +359,13 @@ public class MeowSettings {
 
     /** Global default auto-reaction delay in seconds, 0..60, default 3. */
     public static int autoReactDelaySec() {
-        SharedPreferences p = prefs();
-        int v = p == null ? 3 : p.getInt(KEY_AUTO_REACT_DELAY_SEC, 3);
-        return Math.max(0, Math.min(60, v));
+        try {
+            SharedPreferences p = prefs();
+            int v = p == null ? 3 : p.getInt(KEY_AUTO_REACT_DELAY_SEC, 3);
+            return Math.max(0, Math.min(60, v));
+        } catch (Throwable ignored) {
+            return 3;
+        }
     }
 
     public static void setAutoReactDelaySec(int v) {
@@ -323,8 +401,12 @@ public class MeowSettings {
 
     /** Anti-delete / edit-history master switch. Defaults ON (unlike the rest). */
     public static boolean antiDelete() {
-        SharedPreferences p = prefs();
-        return p == null || p.getBoolean(KEY_ANTI_DELETE, true);
+        try {
+            SharedPreferences p = prefs();
+            return p == null || p.getBoolean(KEY_ANTI_DELETE, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
     }
 
     public static int fakeLocationRadius() {
@@ -463,11 +545,15 @@ public class MeowSettings {
     }
 
     private static boolean getDialogBool(String prefix, int account, long dialogId) {
-        SharedPreferences p = prefs();
-        if (p == null) return false;
-        ensureDialogKeysMigrated(p);
-        return p.getBoolean(dialogKey(prefix, account, dialogId), false)
-                || p.getBoolean(prefix + dialogId, false);
+        try {
+            SharedPreferences p = prefs();
+            if (p == null) return false;
+            ensureDialogKeysMigrated(p);
+            return p.getBoolean(dialogKey(prefix, account, dialogId), false)
+                    || p.getBoolean(prefix + dialogId, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static void setDialogBool(String prefix, int account, long dialogId, boolean v) {

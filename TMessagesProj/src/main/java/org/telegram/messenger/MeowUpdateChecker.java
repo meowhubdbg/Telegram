@@ -49,7 +49,7 @@ public class MeowUpdateChecker {
             PackageInfo info = context.getPackageManager()
                     .getPackageInfo(context.getPackageName(), 0);
             return info.versionCode / 10;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return 0;
         }
     }
@@ -86,7 +86,7 @@ public class MeowUpdateChecker {
                     notifyNewVersion(latest);
                 }
             });
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -110,7 +110,7 @@ public class MeowUpdateChecker {
                     }
                     latest = new JSONObject(sb.toString()).optInt("version_code", -1);
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 latest = -1;
             } finally {
                 if (connection != null) {
@@ -151,7 +151,7 @@ public class MeowUpdateChecker {
                     .setContentIntent(pending)
                     .setAutoCancel(true);
             manager.notify(NOTIF_ID, builder.build());
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         }
     }
 }

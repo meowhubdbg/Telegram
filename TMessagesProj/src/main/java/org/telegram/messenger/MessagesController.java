@@ -1621,10 +1621,29 @@ public class MessagesController extends BaseController implements NotificationCe
             getNotificationCenter().addObserver(messagesController, NotificationCenter.updateMessageMedia);
         });
         addSupportUser();
-        MeowAutoReact.ensureInit(currentAccount);
-        MeowUpdateChecker.maybeAutoCheck();
-        if (MeowSettings.glassDesign()) {
-            MeowSettings.applyGlassDesign(true);
+        // MeowGram startup must never crash the app: guard each piece, and
+        // after a startup crash run once in safe mode (glass forced off,
+        // update check and auto-react init skipped).
+        boolean meowSafeMode = false;
+        try {
+            meowSafeMode = MeowSettings.beginStartupGuard();
+        } catch (Throwable ignored) {
+        }
+        if (!meowSafeMode) {
+            try {
+                MeowAutoReact.ensureInit(currentAccount);
+            } catch (Throwable ignored) {
+            }
+            try {
+                MeowUpdateChecker.maybeAutoCheck();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (MeowSettings.glassDesign()) {
+                    MeowSettings.applyGlassDesign(true);
+                }
+            } catch (Throwable ignored) {
+            }
         }
         if (currentAccount == 0) {
             notificationsPreferences = ApplicationLoader.applicationContext.getSharedPreferences("Notifications", Activity.MODE_PRIVATE);
