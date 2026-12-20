@@ -66,6 +66,9 @@ public class MeowSettings {
     public static final String KEY_HIDE_PREMIUM_STAR = "hide_premium_star";
     public static final String KEY_UPDATE_AUTO_CHECK = "update_auto_check";
     public static final String KEY_GLASS_DESIGN = "glass_design";
+    public static final String KEY_HIDE_TIME_IN_LIST = "hide_time_in_list";
+    public static final String KEY_HIDE_MUTE_ICON_IN_LIST = "hide_mute_icon_in_list";
+    public static final String KEY_HIDE_VERIFIED_IN_LIST = "hide_verified_in_list";
     private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
     private static final String KEY_UPDATE_FREQ = "update_freq";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
@@ -283,6 +286,9 @@ public class MeowSettings {
     public static boolean hideAvatarsInList() { return getBool(KEY_HIDE_AVATARS_IN_LIST); }
     public static boolean hidePremiumStar() { return getBool(KEY_HIDE_PREMIUM_STAR); }
     public static boolean glassDesign() { return getBool(KEY_GLASS_DESIGN); }
+    public static boolean hideTimeInList() { return getBool(KEY_HIDE_TIME_IN_LIST); }
+    public static boolean hideMuteIconInList() { return getBool(KEY_HIDE_MUTE_ICON_IN_LIST); }
+    public static boolean hideVerifiedInList() { return getBool(KEY_HIDE_VERIFIED_IN_LIST); }
 
     /**
      * Liquid-glass design: drives Telegram's own glass engine (real blur

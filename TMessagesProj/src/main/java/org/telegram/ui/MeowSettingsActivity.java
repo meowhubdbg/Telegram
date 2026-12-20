@@ -435,6 +435,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת כוכב פרימיום ברשימה",
                 "כוכב הפרימיום ליד שמות ברשימת הצ׳אטים לא יופיע (סטטוס אימוג׳י אישי עדיין יופיע)",
                 MeowSettings.KEY_HIDE_PREMIUM_STAR);
+        addToggle(context, "הסתרת שעת ההודעה האחרונה ברשימה",
+                "ברשימת הצ׳אטים לא תופיע השעה או התאריך של ההודעה האחרונה (סימן נעוץ עדיין יופיע)",
+                MeowSettings.KEY_HIDE_TIME_IN_LIST);
+        addToggle(context, "הסתרת סימן השתקה ברשימה",
+                "סימן הפעמון עם הקו ליד צ׳אטים מושתקים לא יופיע ברשימת הצ׳אטים",
+                MeowSettings.KEY_HIDE_MUTE_ICON_IN_LIST);
+        addToggle(context, "הסתרת סימן אימות ברשימה",
+                "הווי הכחול ליד שמות מאומתים לא יופיע ברשימת הצ׳אטים (אזהרות הונאה עדיין יופיעו)",
+                MeowSettings.KEY_HIDE_VERIFIED_IN_LIST);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);
