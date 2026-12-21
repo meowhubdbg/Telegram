@@ -113,14 +113,20 @@ public class MeowSettings {
         }
     }
 
-    // ---- startup crash guard (7446) ----
+    // ---- startup crash guard (7446, reworked 7448) ----
     // If the previous process died during startup (marker never cleared),
-    // this launch runs in safe mode: glass design is forced off (including
-    // the persisted LiteMode flags) and update check / auto-react init are
-    // skipped, so a bad local state cannot crash-loop the app forever.
+    // this launch runs in safe mode: glass is suppressed for THIS launch
+    // only and update check / auto-react init are skipped. The user's
+    // glass preference is kept (7446 erased it silently, so the toggle
+    // looked dead), a notice is left for the settings screen, and turning
+    // the toggle on by hand overrides the suppression immediately. Only
+    // two startup deaths in a row turn the preference itself off.
     private static final String KEY_STARTUP_PENDING = "startup_pending_v1";
+    private static final String KEY_STARTUP_CRASH_STREAK = "startup_crash_streak_v1";
+    private static final String KEY_GLASS_NOTICE = "glass_disabled_notice_v1";
     private static volatile boolean startupGuardChecked;
     private static volatile boolean safeModeThisLaunch;
+    private static volatile boolean glassSuppressedThisLaunch;
 
     public static synchronized boolean beginStartupGuard() {
         if (startupGuardChecked) {
@@ -133,31 +139,47 @@ public class MeowSettings {
                 return false;
             }
             boolean previousCrashed = false;
+            int streak = 0;
             try {
                 previousCrashed = p.getBoolean(KEY_STARTUP_PENDING, false);
+                streak = p.getInt(KEY_STARTUP_CRASH_STREAK, 0);
             } catch (Throwable ignored) {
             }
             safeModeThisLaunch = previousCrashed;
             SharedPreferences.Editor editor = p.edit().putBoolean(KEY_STARTUP_PENDING, true);
             if (previousCrashed) {
-                editor.putBoolean(KEY_GLASS_DESIGN, false);
+                streak++;
+                editor.putInt(KEY_STARTUP_CRASH_STREAK, streak);
+                glassSuppressedThisLaunch = true;
+                if (glassDesign()) {
+                    editor.putBoolean(KEY_GLASS_NOTICE, true);
+                    if (streak >= 2) {
+                        editor.putBoolean(KEY_GLASS_DESIGN, false);
+                    }
+                }
             }
             editor.commit();
             if (previousCrashed) {
                 try {
                     LiteMode.toggleFlag(LiteMode.FLAG_LIQUID_GLASS | LiteMode.FLAG_CHAT_BLUR, false);
+                    org.telegram.utils.glass.GlassEngine.getCurrentGlassSettings();
                 } catch (Throwable ignored) {
                 }
             }
+            // Startup is proven once the UI thread is still alive a few
+            // seconds in; a quick swipe-kill after that is not a crash.
             AndroidUtilities.runOnUIThread(() -> {
                 try {
                     SharedPreferences prefs = prefs();
                     if (prefs != null) {
-                        prefs.edit().putBoolean(KEY_STARTUP_PENDING, false).apply();
+                        prefs.edit()
+                            .putBoolean(KEY_STARTUP_PENDING, false)
+                            .putInt(KEY_STARTUP_CRASH_STREAK, 0)
+                            .apply();
                     }
                 } catch (Throwable ignored) {
                 }
-            }, 15000);
+            }, 6000);
         } catch (Throwable ignored) {
         }
         return safeModeThisLaunch;
@@ -167,6 +189,24 @@ public class MeowSettings {
         return safeModeThisLaunch;
     }
 
+    /** Glass is on in settings but suppressed for this launch after a startup crash. */
+    public static boolean glassSuppressedThisLaunch() {
+        return glassSuppressedThisLaunch;
+    }
+
+    /** One-shot: true if the user should be told glass was suppressed/off after a crash. */
+    public static boolean consumeGlassDisabledNotice() {
+        try {
+            SharedPreferences p = prefs();
+            if (p != null && p.getBoolean(KEY_GLASS_NOTICE, false)) {
+                p.edit().putBoolean(KEY_GLASS_NOTICE, false).apply();
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static void setBool(String key, boolean v) {
         SharedPreferences p = prefs();
         if (p == null || key == null) {
@@ -174,6 +214,14 @@ public class MeowSettings {
         }
         p.edit().putBoolean(key, v).apply();
         if (KEY_GLASS_DESIGN.equals(key)) {
+            if (v) {
+                // The user turned it on by hand: that beats safe mode.
+                glassSuppressedThisLaunch = false;
+                try {
+                    p.edit().putBoolean(KEY_GLASS_NOTICE, false).apply();
+                } catch (Throwable ignored) {
+                }
+            }
             applyGlassDesign(v);
         }
     }
@@ -293,9 +341,12 @@ public class MeowSettings {
     /**
      * Liquid-glass design: drives Telegram's own glass engine (real blur
      * behind the chat bars, message input, menus and dialogs where the
-     * upstream blurred-background providers are used). Turning it on also
-     * enables chat blur, which the glass needs; turning it off removes
-     * only the glass flag and leaves the user's blur choice alone.
+     * upstream blurred-background providers are used), plus MeowGram's
+     * stronger tint/rim in BlurredBackgroundDrawable so the difference is
+     * actually visible (upstream alone looked identical, 7445-7447).
+     * Turning it on also enables chat blur, which the glass needs;
+     * turning it off removes only the glass flag and leaves the user's
+     * blur choice alone.
      */
     public static void applyGlassDesign(boolean on) {
         try {

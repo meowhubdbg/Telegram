@@ -28,6 +28,7 @@ import androidx.annotation.RequiresApi;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.utils.RadiiUtils;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.blur3.Blur3HashImpl;
@@ -328,6 +329,17 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         shadowColor = colorProvider.getShadowColor();
         strokeColorTop = colorProvider.getStrokeColorTop();
         strokeColorBottom = colorProvider.getStrokeColorBottom();
+        if (isMeowGlassDesign()) {
+            // Upstream liquid glass is MORE opaque than frosted (0.85 vs
+            // 0.76 alpha), so it looked identical. MeowGram glass goes the
+            // other way: clearly see-through tint over the blur, with a
+            // bright rim, so bars/input/tabs visibly turn into glass.
+            backgroundColor = Theme.multAlpha(backgroundColor, 0.52f);
+            final boolean dark = ColorUtils.calculateLuminance(
+                ColorUtils.setAlphaComponent(backgroundColor, 255)) < 0.35f;
+            strokeColorTop = dark ? 0x99FFFFFF : 0x66000000;
+            strokeColorBottom = dark ? 0x55FFFFFF : 0x33000000;
+        }
         // the outline and the shadow may follow the theme too (e.g. compact mode's glass)
         outlineShadowColor = colorProvider.getOutlineShadowColor();
         outlineColor = colorProvider.getOutlineColor();
@@ -745,6 +757,49 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
         return liquidGlassEffectAllowed && getGlassSettings().isLiquidGlassEnabled && Build.VERSION.SDK_INT >= 33;
     }
 
+    /** MeowGram's glass design toggle: stronger, clearly visible glass. */
+    private boolean isMeowGlassDesign() {
+        try {
+            return liquidGlassEffectAllowed
+                && MeowSettings.glassDesign()
+                && !MeowSettings.glassSuppressedThisLaunch();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private final Paint meowGlassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path meowGlassPath = new Path();
+    private final RectF meowGlassRect = new RectF();
+
+    /** Bright edge + top sheen over the blur, so glass reads at a glance. */
+    private void drawMeowGlassOverlay(Canvas canvas, float alpha) {
+        if (!isMeowGlassDesign()) {
+            return;
+        }
+        final Rect r = boundProps.boundsWithPadding;
+        if (r.isEmpty()) {
+            return;
+        }
+        meowGlassRect.set(r);
+        meowGlassPath.reset();
+        meowGlassPath.addRoundRect(meowGlassRect, boundProps.radii, Path.Direction.CW);
+        final boolean dark = ColorUtils.calculateLuminance(
+            ColorUtils.setAlphaComponent(backgroundColor, 255)) < 0.35f;
+        // sheen fill
+        meowGlassPaint.setStyle(Paint.Style.FILL);
+        meowGlassPaint.setColor(dark ? 0x14FFFFFF : 0x22FFFFFF);
+        meowGlassPaint.setAlpha((int) ((dark ? 0x14 : 0x22) * alpha));
+        canvas.drawPath(meowGlassPath, meowGlassPaint);
+        // bright rim
+        meowGlassPaint.setStyle(Paint.Style.STROKE);
+        meowGlassPaint.setStrokeWidth(dpf2(1.1f));
+        meowGlassPaint.setColor(dark ? 0x8CFFFFFF : 0x59000000);
+        meowGlassPaint.setAlpha((int) ((dark ? 0x8C : 0x59) * alpha));
+        canvas.drawPath(meowGlassPath, meowGlassPaint);
+        meowGlassPaint.setAlpha(255);
+    }
+
     private GlassSource pickSource() {
         if (!getGlassSettings().isBlurEnabled) {
             return staticSource;
@@ -828,6 +883,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             impl = directImpl(drawn);
         }
         impl.draw(canvas, drawn);
+        drawMeowGlassOverlay(canvas, getAlpha() / 255f);
         drawRim(canvas, getAlpha() / 255f);
     }
 
