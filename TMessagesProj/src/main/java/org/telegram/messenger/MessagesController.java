@@ -16130,12 +16130,14 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         StringBuilder sb = new StringBuilder();
         TLRPC.MessageMedia media = MessageObject.getMedia(message);
-        if (media != null) {
+        if (media != null && !(media instanceof TLRPC.TL_messageMediaWebPage)) {
+            // Webpage previews are excluded: the server attaches/removes them
+            // on its own (link preview resolving), which is not a user edit
+            // and must not create a fake edit-history entry.
             sb.append(media.getClass().getSimpleName());
             if (media.document != null) sb.append(':').append(media.document.id);
             if (media.photo != null) sb.append(':').append(media.photo.id);
             if (media instanceof TLRPC.TL_messageMediaPoll && ((TLRPC.TL_messageMediaPoll) media).poll != null) sb.append(':').append(((TLRPC.TL_messageMediaPoll) media).poll.id);
-            if (media.webpage != null) sb.append(':').append(media.webpage.url);
             if (media.geo != null) sb.append(':').append(media.geo.lat).append(',').append(media.geo._long);
         }
         if (message.entities != null) {
@@ -18152,9 +18154,14 @@ public class MessagesController extends BaseController implements NotificationCe
                         if (meowTextChanged) {
                             MeowHistory.recordEdit(currentAccount, message.dialog_id, message.id, meowOldText, message.message);
                         } else if (!meowMediaSignature(meowOldMessage).equals(meowMediaSignature(message))) {
-                            // P32: media/entities/poll changed without a text
-                            // change. Record a note, never the identical text.
-                            MeowHistory.recordVersion(currentAccount, message.dialog_id, message.id, "[המדיה או הקישורים בהודעה הוחלפו]");
+                            // Media/formatting changed without a text change.
+                            // Keep the real previous text (with a note), never
+                            // a placeholder alone instead of the old version.
+                            String meowOldClean = MeowHistory.strip(meowOldText).trim();
+                            MeowHistory.recordVersion(currentAccount, message.dialog_id, message.id,
+                                    meowOldClean.isEmpty()
+                                            ? "[המדיה בהודעה הוחלפה]"
+                                            : meowOldClean + "\n[המדיה או העיצוב בהודעה שונו]");
                         }
                     }
                 }

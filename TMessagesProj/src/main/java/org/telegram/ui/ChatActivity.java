@@ -48992,7 +48992,8 @@ public class ChatActivity extends BaseFragment implements
                 meowIcons.add(R.drawable.msg_copy);
             }
             if (MeowHistory.enabled()
-                    && MeowHistory.hasHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId())) {
+                    && MeowHistory.hasRealHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId(),
+                            selectedObject.messageOwner != null ? selectedObject.messageOwner.message : "")) {
                 meowItems.add("היסטוריית עריכות");
                 meowOptions.add(OPTION_MEOW_EDIT_HISTORY);
                 meowIcons.add(R.drawable.msg_edit);

@@ -23,6 +23,8 @@ public class MeowHistory {
 
     private static final String DELETED_MARKER = "\n\n🗑 הודעה זו נמחקה";
     private static final String HISTORY_MARKER = "\n\n✏️ גרסאות קודמות:";
+    /** Legacy placeholder written instead of the old text (pre-7449); never a real version. */
+    public static final String MEDIA_PLACEHOLDER = "[המדיה או הקישורים בהודעה הוחלפו]";
     private static final int MAX_VERSIONS = 20;
 
     private static SharedPreferences cachedPrefs;
@@ -239,7 +241,12 @@ public class MeowHistory {
         try {
             JSONArray array = new JSONArray(raw);
             for (int i = 0; i < array.length(); i++) {
-                result.add(array.optString(i));
+                String version = array.optString(i);
+                // Drop legacy placeholder-only entries: the old text was never
+                // stored for them, so they are not a previous version.
+                if (!MEDIA_PLACEHOLDER.equals(version.trim())) {
+                    result.add(version);
+                }
             }
         } catch (Exception ignore) {
         }
@@ -258,7 +265,12 @@ public class MeowHistory {
         pruneIfNeeded(p);
         String oldClean = strip(oldText);
         String newClean = strip(newText);
-        if (oldClean.trim().isEmpty() || oldClean.trim().equals(newClean.trim())) {
+        if (oldClean.trim().equals(newClean.trim())) {
+            return;
+        }
+        if (oldClean.trim().isEmpty()) {
+            // Caption/text was added to a message that had none.
+            appendVersion(p, dialogId, mid, "[הודעה בלי טקסט]");
             return;
         }
         appendVersion(p, dialogId, mid, oldClean);
