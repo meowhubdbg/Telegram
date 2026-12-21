@@ -334,11 +334,11 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             // 0.76 alpha), so it looked identical. MeowGram glass goes the
             // other way: clearly see-through tint over the blur, with a
             // bright rim, so bars/input/tabs visibly turn into glass.
-            backgroundColor = Theme.multAlpha(backgroundColor, 0.52f);
+            backgroundColor = Theme.multAlpha(backgroundColor, 0.45f);
             final boolean dark = ColorUtils.calculateLuminance(
                 ColorUtils.setAlphaComponent(backgroundColor, 255)) < 0.35f;
-            strokeColorTop = dark ? 0x99FFFFFF : 0x66000000;
-            strokeColorBottom = dark ? 0x55FFFFFF : 0x33000000;
+            strokeColorTop = dark ? 0xCCFFFFFF : 0x80000000;
+            strokeColorBottom = dark ? 0x77FFFFFF : 0x4D000000;
         }
         // the outline and the shadow may follow the theme too (e.g. compact mode's glass)
         outlineShadowColor = colorProvider.getOutlineShadowColor();
@@ -778,7 +778,7 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             return;
         }
         final Rect r = boundProps.boundsWithPadding;
-        if (r.isEmpty()) {
+        if (r.isEmpty() || r.width() < dp(48) || r.height() < dp(24)) {
             return;
         }
         meowGlassRect.set(r);
@@ -788,14 +788,14 @@ public class BlurredBackgroundDrawable extends GlassDrawable implements Theme.Co
             ColorUtils.setAlphaComponent(backgroundColor, 255)) < 0.35f;
         // sheen fill
         meowGlassPaint.setStyle(Paint.Style.FILL);
-        meowGlassPaint.setColor(dark ? 0x14FFFFFF : 0x22FFFFFF);
-        meowGlassPaint.setAlpha((int) ((dark ? 0x14 : 0x22) * alpha));
+        meowGlassPaint.setColor(dark ? 0x1FFFFFFF : 0x33FFFFFF);
+        meowGlassPaint.setAlpha((int) ((dark ? 0x1F : 0x33) * alpha));
         canvas.drawPath(meowGlassPath, meowGlassPaint);
         // bright rim
         meowGlassPaint.setStyle(Paint.Style.STROKE);
-        meowGlassPaint.setStrokeWidth(dpf2(1.1f));
-        meowGlassPaint.setColor(dark ? 0x8CFFFFFF : 0x59000000);
-        meowGlassPaint.setAlpha((int) ((dark ? 0x8C : 0x59) * alpha));
+        meowGlassPaint.setStrokeWidth(dpf2(1.4f));
+        meowGlassPaint.setColor(dark ? 0xB3FFFFFF : 0x73000000);
+        meowGlassPaint.setAlpha((int) ((dark ? 0xB3 : 0x73) * alpha));
         canvas.drawPath(meowGlassPath, meowGlassPaint);
         meowGlassPaint.setAlpha(255);
     }
