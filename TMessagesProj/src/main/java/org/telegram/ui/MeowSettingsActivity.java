@@ -420,6 +420,9 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת ״הועבר מ־״ מעל הודעות",
                 "מעל הודעה שהועברה לא יופיע ממי היא הועברה, רק תוכן ההודעה",
                 MeowSettings.KEY_HIDE_FORWARDED_LABEL);
+        addToggle(context, "העברה בלי ״הועבר מ־״",
+                "כשמעבירים הודעה היא תישלח בלי כותרת ״הועבר מ־״ ובלי שם המקור, כאילו שלחת אותה בעצמך. המדיה, הכיתוב והעיצוב נשמרים. שים לב: בהודעות עם תוכן מוגבל ההעברה חסומה על ידי טלגרם בכל מקרה, ובווידג׳טים השרת עלול להשאיר את המקור",
+                MeowSettings.KEY_FORWARD_NO_AUTHOR);
         addToggle(context, "הסתרת שם השולח מעל הודעות",
                 "בקבוצות ובערוצים לא יופיע שם השולח מעל כל הודעה, למסך נקי יותר",
                 MeowSettings.KEY_HIDE_SENDER_NAME);

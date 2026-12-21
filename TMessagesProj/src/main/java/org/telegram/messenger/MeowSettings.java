@@ -59,6 +59,7 @@ public class MeowSettings {
     public static final String KEY_NO_AUTOPLAY_MEDIA = "no_autoplay_media";
     public static final String KEY_HIDE_STORIES_ROW = "hide_stories_row";
     public static final String KEY_HIDE_FORWARDED_LABEL = "hide_forwarded_label";
+    public static final String KEY_FORWARD_NO_AUTHOR = "forward_no_author";
     public static final String KEY_HIDE_SENDER_NAME = "hide_sender_name";
     public static final String KEY_ANTI_DELETE = "anti_delete";
     public static final String KEY_HIDE_MESSAGE_PREVIEW = "hide_message_preview";
@@ -329,6 +330,7 @@ public class MeowSettings {
     public static boolean noAutoplayMedia() { return getBool(KEY_NO_AUTOPLAY_MEDIA); }
     public static boolean hideStoriesRow() { return getBool(KEY_HIDE_STORIES_ROW); }
     public static boolean hideForwardedLabel() { return getBool(KEY_HIDE_FORWARDED_LABEL); }
+    public static boolean forwardNoAuthor() { return getBool(KEY_FORWARD_NO_AUTHOR); }
     public static boolean hideSenderName() { return getBool(KEY_HIDE_SENDER_NAME); }
     public static boolean hideMessagePreview() { return getBool(KEY_HIDE_MESSAGE_PREVIEW); }
     public static boolean hideAvatarsInList() { return getBool(KEY_HIDE_AVATARS_IN_LIST); }

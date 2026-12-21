@@ -2251,6 +2251,13 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
         if (messages == null || messages.isEmpty()) {
             return 0;
         }
+        // MeowGram: forward without "Forwarded from" attribution. The
+        // server's drop_author keeps media, captions and formatting; only
+        // the original author header is dropped (widget media excepted,
+        // the server ignores drop_author for it).
+        if (MeowSettings.forwardNoAuthor()) {
+            forwardFromMyName = true;
+        }
         int sendResult = 0;
         long myId = getUserConfig().getClientUserId();
         boolean isChannel = false;
