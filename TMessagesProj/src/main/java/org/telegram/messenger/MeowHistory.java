@@ -2,9 +2,14 @@ package org.telegram.messenger;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.view.View;
+import android.widget.ScrollView;
+import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
 
 import java.util.ArrayList;
 import java.util.Map;
@@ -164,6 +169,26 @@ public class MeowHistory {
         return p != null && p.contains(historyKey(dialogId, mid));
     }
 
+    private static final String[] FAKE_VERSION_NOTES = {
+            MEDIA_PLACEHOLDER,
+            "[המדיה בהודעה הוחלפה]",
+            "[המדיה או העיצוב בהודעה שונו]"
+    };
+
+    /** Version text with our own media/formatting notes removed. */
+    public static String versionText(String version) {
+        String v = strip(version).trim();
+        for (String note : FAKE_VERSION_NOTES) {
+            if (v.equals(note)) {
+                return "";
+            }
+            if (v.endsWith("\n" + note)) {
+                v = v.substring(0, v.length() - note.length() - 1).trim();
+            }
+        }
+        return v;
+    }
+
     private static String pruneCacheKey;
     private static boolean pruneCacheResult;
 
@@ -196,11 +221,15 @@ public class MeowHistory {
             ArrayList<String> history = readHistory(p, dialogId, mid);
             ArrayList<String> cleaned = new ArrayList<>();
             for (String version : history) {
-                String v = strip(version).trim();
-                if (v.isEmpty() || v.equals(current)) {
+                // A version whose real text equals the current text is fake,
+                // even if older builds appended a media/formatting note to it
+                // (that note alone used to keep the pencil alive).
+                String v = versionText(version);
+                if (v.isEmpty() || v.equals(current)
+                        || (current.isEmpty() && "[הודעה בלי טקסט]".equals(v))) {
                     continue;
                 }
-                if (!cleaned.isEmpty() && cleaned.get(cleaned.size() - 1).trim().equals(v)) {
+                if (!cleaned.isEmpty() && versionText(cleaned.get(cleaned.size() - 1)).equals(v)) {
                     continue;
                 }
                 cleaned.add(version);
@@ -242,9 +271,9 @@ public class MeowHistory {
             JSONArray array = new JSONArray(raw);
             for (int i = 0; i < array.length(); i++) {
                 String version = array.optString(i);
-                // Drop legacy placeholder-only entries: the old text was never
-                // stored for them, so they are not a previous version.
-                if (!MEDIA_PLACEHOLDER.equals(version.trim())) {
+                // Drop note-only entries: the old text was never stored
+                // for them, so they are not a previous version.
+                if (!versionText(version).isEmpty()) {
                     result.add(version);
                 }
             }
@@ -278,7 +307,7 @@ public class MeowHistory {
 
     /** Record a previous version unconditionally (media/entities edits, P32). */
     public static void recordVersion(int account, long dialogId, int mid, String versionText) {
-        if (dialogId == 0 || mid == 0 || !enabled() || versionText == null || versionText.isEmpty()) {
+        if (dialogId == 0 || mid == 0 || !enabled() || versionText(versionText).isEmpty()) {
             return;
         }
         SharedPreferences p = prefs(account);
@@ -303,6 +332,68 @@ public class MeowHistory {
             array.put(version);
         }
         p.edit().putString(historyKey(dialogId, mid), array.toString()).apply();
+    }
+
+    /** True when the server itself marks this message as edited. */
+    public static boolean isServerEdited(TLRPC.Message message) {
+        return message != null && !message.edit_hide
+                && (message.edit_date != 0
+                || (message.flags & TLRPC.MESSAGE_FLAG_EDITED) != 0);
+    }
+
+    /**
+     * The one edit-history dialog, used by the pencil in the message cell
+     * and by the message menu alike, so the design never differs by entry
+     * point. A truly edited message whose previous version was never
+     * recorded on this device still gets the dialog, saying so honestly.
+     */
+    public static void showEditHistory(Context context, Theme.ResourcesProvider resourcesProvider,
+                                       int account, long dialogId, int mid, String currentText) {
+        if (context == null) {
+            return;
+        }
+        ArrayList<String> history = history(account, dialogId, mid);
+        StringBuilder sb = new StringBuilder();
+        if (history.isEmpty()) {
+            sb.append("ההודעה נערכה, אבל הגרסה הקודמת לא נשמרה במכשיר הזה.");
+        } else {
+            // No timestamps are stored, so label order explicitly: oldest
+            // first, then the current text. Hebrew-first labels avoid
+            // bidi number jumps.
+            for (int i = 0; i < history.size(); i++) {
+                if (i > 0) {
+                    sb.append("\n\n");
+                }
+                sb.append("גרסה קודמת ").append(i + 1);
+                if (history.size() > 1 && i == 0) {
+                    sb.append(" (הישנה ביותר)");
+                } else if (i == history.size() - 1) {
+                    sb.append(" (האחרונה לפני הנוכחית)");
+                }
+                sb.append(":\n").append(history.get(i));
+            }
+        }
+        String current = strip(currentText);
+        if (!current.trim().isEmpty()) {
+            sb.append("\n\nהגרסה הנוכחית:\n").append(current);
+        }
+
+        TextView textView = new TextView(context);
+        textView.setText(sb.toString());
+        textView.setTextSize(15);
+        textView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+        textView.setTextIsSelectable(true);
+        textView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        int pad = AndroidUtilities.dp(24);
+        textView.setPadding(pad, AndroidUtilities.dp(8), pad, AndroidUtilities.dp(8));
+        ScrollView scrollView = new ScrollView(context);
+        scrollView.addView(textView);
+
+        new AlertDialog.Builder(context, resourcesProvider)
+                .setTitle("היסטוריית עריכות")
+                .setView(scrollView)
+                .setPositiveButton("סגור", null)
+                .show();
     }
 
     /**

@@ -16140,14 +16140,9 @@ public class MessagesController extends BaseController implements NotificationCe
             if (media instanceof TLRPC.TL_messageMediaPoll && ((TLRPC.TL_messageMediaPoll) media).poll != null) sb.append(':').append(((TLRPC.TL_messageMediaPoll) media).poll.id);
             if (media.geo != null) sb.append(':').append(media.geo.lat).append(',').append(media.geo._long);
         }
-        if (message.entities != null) {
-            for (int i = 0; i < message.entities.size(); i++) {
-                TLRPC.MessageEntity entity = message.entities.get(i);
-                sb.append('|').append(entity.getClass().getSimpleName())
-                        .append(':').append(entity.offset).append(':').append(entity.length);
-                if (entity.url != null) sb.append(':').append(entity.url);
-            }
-        }
+        // Entities are deliberately excluded: the server adds url/mention/
+        // bot-command entities on its own when re-delivering a message, and
+        // counting them created fake edits (pencil, unchanged text).
         return sb.toString();
     }
 
@@ -18153,7 +18148,12 @@ public class MessagesController extends BaseController implements NotificationCe
                                 && !MeowHistory.strip(meowOldText).trim().equals(MeowHistory.strip(message.message).trim());
                         if (meowTextChanged) {
                             MeowHistory.recordEdit(currentAccount, message.dialog_id, message.id, meowOldText, message.message);
-                        } else if (!meowMediaSignature(meowOldMessage).equals(meowMediaSignature(message))) {
+                        } else if (!meowMediaSignature(meowOldMessage).isEmpty()
+                                && !meowMediaSignature(message).isEmpty()
+                                && !meowMediaSignature(meowOldMessage).equals(meowMediaSignature(message))) {
+                            // Both sides must carry media: media appearing or
+                            // disappearing in a re-delivered copy (partial load,
+                            // preview resolving) is not a user edit.
                             // Media/formatting changed without a text change.
                             // Keep the real previous text (with a note), never
                             // a placeholder alone instead of the old version.

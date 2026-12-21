@@ -48991,9 +48991,10 @@ public class ChatActivity extends BaseFragment implements
                 meowOptions.add(OPTION_MEOW_COPY_TEXT);
                 meowIcons.add(R.drawable.msg_copy);
             }
+            // Every truly edited message gets the history entry, matching
+            // the pencil in the cell, even with no local previous version.
             if (MeowHistory.enabled()
-                    && MeowHistory.hasRealHistory(currentAccount, selectedObject.getDialogId(), selectedObject.getId(),
-                            selectedObject.messageOwner != null ? selectedObject.messageOwner.message : "")) {
+                    && MeowHistory.isServerEdited(selectedObject.messageOwner)) {
                 meowItems.add("היסטוריית עריכות");
                 meowOptions.add(OPTION_MEOW_EDIT_HISTORY);
                 meowIcons.add(R.drawable.msg_edit);
@@ -49039,22 +49040,9 @@ public class ChatActivity extends BaseFragment implements
         if (messageObject == null || getParentActivity() == null) {
             return;
         }
-        ArrayList<String> history = MeowHistory.history(currentAccount, messageObject.getDialogId(), messageObject.getId());
-        if (history.isEmpty()) {
-            return;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < history.size(); i++) {
-            if (i > 0) {
-                sb.append("\n\n");
-            }
-            sb.append(i + 1).append(". ").append(history.get(i));
-        }
-        new android.app.AlertDialog.Builder(getParentActivity())
-            .setTitle("היסטוריית עריכות")
-            .setMessage(sb.toString())
-            .setPositiveButton("סגור", null)
-            .show();
+        MeowHistory.showEditHistory(getParentActivity(), getResourceProvider(), currentAccount,
+                messageObject.getDialogId(), messageObject.getId(),
+                messageObject.messageOwner != null ? messageObject.messageOwner.message : null);
     }
 
     /**

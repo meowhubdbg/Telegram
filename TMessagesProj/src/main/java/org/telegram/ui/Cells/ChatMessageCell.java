@@ -1670,6 +1670,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private float drawTimeY;
     // Meow fork: deleted (trash icon + translucent) / edited (pencil, tap for history)
     private boolean meowDeleted;
+    private boolean meowEdited;
     private boolean meowHasHistory;
     private boolean meowEditPressed;
     // Width reserved inside timeWidth for the trash/pencil icons, like the effect icon.
@@ -15749,7 +15750,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 }
             }
         }
-        timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+        // MeowGram: the pencil replaces Telegram's "edited" label, never both.
+        boolean meowPencil = edited && MeowHistory.enabled()
+                && MeowHistory.isServerEdited(messageObject.messageOwner);
+        timeString = timeString(currentMessageObject, messageObject, edited && !meowPencil, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
         }
@@ -15858,11 +15862,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         refreshMeowState();
         meowIconsWidth = 0;
         if (!currentMessageObject.notime) {
-            if (meowHasHistory) {
+            if (meowEdited) {
                 meowIconsWidth += dp(14 + 3);
             }
             if (meowDeleted) {
-                meowIconsWidth += dp(14 + 3) + (meowHasHistory ? dp(2) : 0);
+                meowIconsWidth += dp(14 + 3) + (meowEdited ? dp(2) : 0);
             }
         }
         timeWidth += meowIconsWidth;
@@ -21809,12 +21813,17 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (currentMessageObject == null || currentMessageObject.getId() == 0
                 || !MeowHistory.enabled()) {
             meowDeleted = false;
+            meowEdited = false;
             meowHasHistory = false;
             return;
         }
         long dialogId = currentMessageObject.getDialogId();
         meowDeleted = MeowHistory.isDeleted(currentAccount, dialogId, currentMessageObject.getId());
-        meowHasHistory = MeowHistory.hasRealHistory(currentAccount, dialogId, currentMessageObject.getId(),
+        // Pencil on every message the server marks edited, whether or not
+        // a previous version was recorded on this device. Fake local
+        // history alone never creates one.
+        meowEdited = MeowHistory.isServerEdited(currentMessageObject.messageOwner);
+        meowHasHistory = meowEdited && MeowHistory.hasRealHistory(currentAccount, dialogId, currentMessageObject.getId(),
                 currentMessageObject.messageOwner != null ? currentMessageObject.messageOwner.message : null);
     }
 
@@ -21822,7 +21831,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     private void drawMeowIcons(Canvas canvas, float alpha) {
         refreshMeowState();
         meowEditBounds.setEmpty();
-        if (currentMessageObject == null || (!meowDeleted && !meowHasHistory)) {
+        if (currentMessageObject == null || (!meowDeleted && !meowEdited)) {
             return;
         }
         int size = dp(14);
@@ -21840,7 +21849,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             timeColor = getThemedColor(currentMessageObject.isOutOwner()
                     ? Theme.key_chat_outTimeText : Theme.key_chat_inTimeText);
         }
-        if (meowHasHistory) {
+        if (meowEdited) {
             if (meowEditDrawable == null) {
                 meowEditDrawable = ContextCompat.getDrawable(getContext(), R.drawable.msg_edit);
                 if (meowEditDrawable != null) {
@@ -21886,7 +21895,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             return false;
         }
         refreshMeowState();
-        if (!meowHasHistory || meowEditBounds.isEmpty()) {
+        if (!meowEdited || meowEditBounds.isEmpty()) {
             meowEditPressed = false;
             return false;
         }
@@ -21919,46 +21928,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (currentMessageObject == null) {
             return;
         }
-        ArrayList<String> history = MeowHistory.history(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId());
-        if (history.isEmpty()) {
-            return;
-        }
-        // No timestamps are stored, so label order explicitly: oldest first,
-        // then the current text. Hebrew-first labels avoid bidi number jumps.
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < history.size(); i++) {
-            if (i > 0) {
-                sb.append("\n\n");
-            }
-            sb.append("גרסה קודמת ").append(i + 1);
-            if (history.size() > 1 && i == 0) {
-                sb.append(" (הישנה ביותר)");
-            } else if (i == history.size() - 1) {
-                sb.append(" (האחרונה לפני הנוכחית)");
-            }
-            sb.append(":\n").append(history.get(i));
-        }
-        String currentText = currentMessageObject.messageOwner != null
-                ? MeowHistory.strip(currentMessageObject.messageOwner.message) : "";
-        if (currentText != null && !currentText.isEmpty()) {
-            sb.append("\n\nהגרסה הנוכחית:\n").append(currentText);
-        }
-
-        android.widget.TextView textView = new android.widget.TextView(getContext());
-        textView.setText(sb.toString());
-        textView.setTextSize(15);
-        textView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
-        textView.setTextIsSelectable(true);
-        textView.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        textView.setPadding(dp(24), dp(8), dp(24), dp(8));
-        android.widget.ScrollView scrollView = new android.widget.ScrollView(getContext());
-        scrollView.addView(textView);
-
-        new org.telegram.ui.ActionBar.AlertDialog.Builder(getContext(), resourcesProvider)
-            .setTitle("היסטוריית עריכות")
-            .setView(scrollView)
-            .setPositiveButton("סגור", null)
-            .show();
+        MeowHistory.showEditHistory(getContext(), resourcesProvider, currentAccount,
+                currentMessageObject.getDialogId(), currentMessageObject.getId(),
+                currentMessageObject.messageOwner != null ? currentMessageObject.messageOwner.message : null);
     }
 
     private void drawTimeInternal(Canvas canvas, float alpha, boolean fromParent, float timeX, StaticLayout timeLayout, float timeWidth, boolean drawSelectionBackground) {
@@ -23852,23 +23824,23 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
     public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         refreshMeowState();
-        if (meowDeleted || meowHasHistory) {
+        if (meowDeleted || meowEdited) {
             StringBuilder state = new StringBuilder();
             if (meowDeleted) {
                 state.append("הודעה שנמחקה");
             }
-            if (meowHasHistory) {
+            if (meowEdited) {
                 if (state.length() > 0) {
                     state.append(". ");
                 }
-                state.append("נערכה, יש היסטוריית עריכות");
+                state.append(meowHasHistory ? "נערכה, יש היסטוריית עריכות" : "נערכה");
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 info.setStateDescription(state.toString());
             } else {
                 info.setContentDescription(state.toString());
             }
-            if (meowHasHistory) {
+            if (meowEdited) {
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
                         MEOW_ACCESSIBILITY_HISTORY_ACTION, "היסטוריית עריכות"));
             }
