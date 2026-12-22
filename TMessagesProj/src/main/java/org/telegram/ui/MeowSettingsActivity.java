@@ -452,6 +452,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת סימן אימות ברשימה",
                 "הווי הכחול ליד שמות מאומתים לא יופיע ברשימת הצ׳אטים (אזהרות הונאה עדיין יופיעו)",
                 MeowSettings.KEY_HIDE_VERIFIED_IN_LIST);
+        addToggle(context, "הסתרת ריאקשנים מתחת להודעות",
+                "מתחת להודעות בצ׳אט לא יופיעו הריאקשנים של אחרים, למסך נקי יותר. עדיין אפשר לשים ריאקשן בלחיצה ארוכה על הודעה",
+                MeowSettings.KEY_HIDE_REACTIONS_IN_CHAT);
+        addToggle(context, "הסתרת כפתור תגובות בערוצים",
+                "מתחת לפוסטים בערוצים לא יופיע כפתור התגובות. כל עוד זה דלוק אי אפשר לפתוח תגובות מהפוסט עצמו",
+                MeowSettings.KEY_HIDE_COMMENTS_BUTTON);
+        addToggle(context, "הסתרת תג אזכור (@) ברשימה",
+                "ברשימת הצ׳אטים לא יופיע תג ה־@ כשמישהו מזכיר אותך. מספר ההודעות שלא נקראו עדיין יופיע כרגיל",
+                MeowSettings.KEY_HIDE_MENTION_BADGE_IN_LIST);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);

@@ -2175,7 +2175,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             } else {
                 if (currentDialogFolderId != 0) {
                     if (unreadCount + mentionCount > 0) {
-                        if (unreadCount > mentionCount) {
+                        if (unreadCount > mentionCount || org.telegram.messenger.MeowSettings.hideMentionBadgeInList()) {
                             drawCount = true;
                             drawMention = false;
                             countString = org.telegram.messenger.MeowSettings.hideUnreadCount() ? "•" : String.format("%d", unreadCount + mentionCount);
@@ -2203,7 +2203,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     } else {
                         drawCount = false;
                     }
-                    if (mentionCount != 0) {
+                    if (mentionCount != 0 && !org.telegram.messenger.MeowSettings.hideMentionBadgeInList()) {
                         drawMention = true;
                         mentionString = "@";
                     } else {
