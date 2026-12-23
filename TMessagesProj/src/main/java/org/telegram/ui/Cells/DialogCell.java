@@ -4281,7 +4281,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 canvas.translate(timeLeft, timeTop);
 
                 final TextPaint timeTextPaint = getTimeTextPaint();
-                if (getIsPinned()) {
+                if (getIsPinned() && !org.telegram.messenger.MeowSettings.hidePinIconInList()) {
                     canvas.translate(dp(20), 0);
 
                     final float y = timeLayout.getHeight() / 2f - dp(17 / 2f);

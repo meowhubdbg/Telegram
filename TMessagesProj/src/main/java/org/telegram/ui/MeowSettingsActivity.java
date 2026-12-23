@@ -461,6 +461,12 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת תג אזכור (@) ברשימה",
                 "ברשימת הצ׳אטים לא יופיע תג ה־@ כשמישהו מזכיר אותך. מספר ההודעות שלא נקראו עדיין יופיע כרגיל",
                 MeowSettings.KEY_HIDE_MENTION_BADGE_IN_LIST);
+        addToggle(context, "הסתרת סרגל הודעה נעוצה בצ׳אט",
+                "הסרגל של ההודעה הנעוצה בראש הצ׳אט לא יופיע, למסך נקי יותר. ההודעה עצמה נשארת נעוצה, פשוט לא רואים את הסרגל. אם הצ׳אט פתוח, סגור ופתח אותו מחדש",
+                MeowSettings.KEY_HIDE_PINNED_BAR);
+        addToggle(context, "הסתרת סימן נעוץ ברשימה",
+                "סימן הנעוץ ליד השעה ברשימת הצ׳אטים לא יופיע. הצ׳אט עצמו נשאר נעוץ למעלה כרגיל",
+                MeowSettings.KEY_HIDE_PIN_ICON_IN_LIST);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);

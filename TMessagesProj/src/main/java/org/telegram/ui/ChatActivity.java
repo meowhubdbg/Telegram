@@ -30876,6 +30876,10 @@ public class ChatActivity extends BaseFragment implements
         if (currentEncryptedChat != null || chatMode != 0) {
             return;
         }
+        if (MeowSettings.hidePinnedBar() && !isThreadChat()) {
+            hidePinnedMessageView(animated);
+            return;
+        }
         int pinned_msg_id;
         boolean changed = false;
         MessageObject pinnedMessageObject;

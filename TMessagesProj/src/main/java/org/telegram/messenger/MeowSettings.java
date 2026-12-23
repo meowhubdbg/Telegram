@@ -73,6 +73,8 @@ public class MeowSettings {
     public static final String KEY_HIDE_REACTIONS_IN_CHAT = "hide_reactions_in_chat";
     public static final String KEY_HIDE_COMMENTS_BUTTON = "hide_comments_button";
     public static final String KEY_HIDE_MENTION_BADGE_IN_LIST = "hide_mention_badge_in_list";
+    public static final String KEY_HIDE_PINNED_BAR = "hide_pinned_bar";
+    public static final String KEY_HIDE_PIN_ICON_IN_LIST = "hide_pin_icon_in_list";
     private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
     private static final String KEY_UPDATE_FREQ = "update_freq";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
@@ -345,6 +347,8 @@ public class MeowSettings {
     public static boolean hideReactionsInChat() { return getBool(KEY_HIDE_REACTIONS_IN_CHAT); }
     public static boolean hideCommentsButton() { return getBool(KEY_HIDE_COMMENTS_BUTTON); }
     public static boolean hideMentionBadgeInList() { return getBool(KEY_HIDE_MENTION_BADGE_IN_LIST); }
+    public static boolean hidePinnedBar() { return getBool(KEY_HIDE_PINNED_BAR); }
+    public static boolean hidePinIconInList() { return getBool(KEY_HIDE_PIN_ICON_IN_LIST); }
 
     /**
      * Liquid-glass design: drives Telegram's own glass engine (real blur
