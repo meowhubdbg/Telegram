@@ -467,6 +467,12 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת סימן נעוץ ברשימה",
                 "סימן הנעוץ ליד השעה ברשימת הצ׳אטים לא יופיע. הצ׳אט עצמו נשאר נעוץ למעלה כרגיל",
                 MeowSettings.KEY_HIDE_PIN_ICON_IN_LIST);
+        addToggle(context, "הסתרת שעת ההודעה בצ׳אט",
+                "בתוך הצ׳אט לא תופיע השעה ליד כל הודעה, למסך נקי יותר. הודעות מתוזמנות עדיין יציגו את שעת השליחה שלהן, וסימן העיפרון של הודעה ערוכה נשאר",
+                MeowSettings.KEY_HIDE_TIME_IN_CHAT);
+        addToggle(context, "הסתרת טיוטה ברשימת הצ׳אטים",
+                "ברשימת הצ׳אטים לא יופיע טקסט הטיוטה שהתחלת לכתוב ולא שלחת, ובמקומו תופיע ההודעה האחרונה כרגיל. הטיוטה עצמה נשארת בתוך הצ׳אט ולא נמחקת",
+                MeowSettings.KEY_HIDE_DRAFT_IN_LIST);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);

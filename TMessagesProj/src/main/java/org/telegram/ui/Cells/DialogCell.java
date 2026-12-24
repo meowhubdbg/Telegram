@@ -1627,6 +1627,13 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 draftVoice = false;
             }
 
+            // MeowGram: optionally never show draft text in the chat list.
+            // The draft itself stays untouched inside the chat.
+            if (org.telegram.messenger.MeowSettings.hideDraftInList()) {
+                draftMessage = null;
+                draftVoice = false;
+            }
+
             if (isForumCell()) {
                 draftMessage = null;
                 draftVoice = false;

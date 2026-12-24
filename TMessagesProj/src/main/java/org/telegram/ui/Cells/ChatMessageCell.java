@@ -15760,7 +15760,12 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
         }
-        if (signString != null) {
+        // MeowGram: optionally hide the message time inside the chat.
+        // Scheduled messages keep their time, it is the whole point there.
+        if (MeowSettings.hideTimeInChat() && !messageObject.scheduled) {
+            timeString = "";
+        }
+        if (signString != null && !timeString.isEmpty()) {
             if (messageObject.messageOwner.via_business_bot_id != 0) {
                 currentTimeString = timeString + ", ";
             } else if (messageObject.messageOwner.fwd_from != null && messageObject.messageOwner.fwd_from.imported) {
@@ -15770,6 +15775,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
             }
         } else {
             currentTimeString = timeString;
+        }
+        if (signString != null && timeString.isEmpty()) {
+            currentTimeString = "";
         }
         if (currentMessageObject.isStakedDice()) {
             currentTimeString = TextUtils.concat("💎", StarsIntroActivity.formatTON(currentMessageObject.getStakedDiceAmount()), "  ", currentTimeString);
