@@ -46,6 +46,7 @@ import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MeowSettings;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
@@ -1015,6 +1016,10 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
 
     public void setSubtitle(CharSequence value) {
+        // MeowGram: optionally hide the status line under the chat name.
+        if (MeowSettings.hideChatHeaderStatus()) {
+            value = "";
+        }
         if (lastSubtitle == null) {
             if (subtitleTextView != null) {
                 subtitleTextView.setText(value);
@@ -1299,6 +1304,12 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
             }
             useOnlineColor = true;
             setTypingAnimation(true);
+        }
+        // MeowGram: optionally hide the status line under the chat name
+        // (online / last seen / member count / typing).
+        if (MeowSettings.hideChatHeaderStatus()) {
+            newSubtitle = "";
+            setTypingAnimation(false);
         }
         lastSubtitleColorKey = useOnlineColor ? Theme.key_chat_status : Theme.key_actionBarDefaultSubtitle;
         if (lastSubtitle == null) {

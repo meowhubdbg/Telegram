@@ -15756,7 +15756,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
         // MeowGram: the pencil replaces Telegram's "edited" label, never both.
         boolean meowPencil = edited && MeowHistory.enabled()
                 && MeowHistory.isServerEdited(messageObject.messageOwner);
-        timeString = timeString(currentMessageObject, messageObject, edited && !meowPencil, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+        timeString = timeString(currentMessageObject, messageObject, edited && !meowPencil && !MeowSettings.hideEditedLabel(), currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
         if (currentMessageObject.messageOwner.video_processing_pending) {
             timeString = formatString(R.string.ScheduledTimeApprox, timeString);
         }

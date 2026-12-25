@@ -473,6 +473,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת טיוטה ברשימת הצ׳אטים",
                 "ברשימת הצ׳אטים לא יופיע טקסט הטיוטה שהתחלת לכתוב ולא שלחת, ובמקומו תופיע ההודעה האחרונה כרגיל. הטיוטה עצמה נשארת בתוך הצ׳אט ולא נמחקת",
                 MeowSettings.KEY_HIDE_DRAFT_IN_LIST);
+        addToggle(context, "הסתרת סטטוס אימוג׳י ברשימה",
+                "ברשימת הצ׳אטים לא יופיע האימוג׳י האישי ליד השם. אם לאיש יש פרימיום, כוכב הפרימיום עדיין יופיע במקומו, וסימן אימות כחול של ערוץ עדיין יופיע",
+                MeowSettings.KEY_HIDE_EMOJI_STATUS_IN_LIST);
+        addToggle(context, "הסתרת שורת הסטטוס בצ׳אט",
+                "מתחת לשם בראש הצ׳אט לא יופיעו ״מחובר״, ״נראה לאחרונה״, מספר חברים או ״מקליד…״, למסך נקי יותר. סגור ופתח את הצ׳אט אחרי הדלקה או כיבוי",
+                MeowSettings.KEY_HIDE_CHAT_HEADER_STATUS);
+        addToggle(context, "הסתרת כיתוב ״נערכה״",
+                "ליד הודעה שנערכה לא יופיע הכיתוב ״נערכה״ של טלגרם. סימן העיפרון של היסטוריית העריכות נשאר כרגיל כשהוא דלוק",
+                MeowSettings.KEY_HIDE_EDITED_LABEL);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);
