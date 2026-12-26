@@ -482,6 +482,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת כיתוב ״נערכה״",
                 "ליד הודעה שנערכה לא יופיע הכיתוב ״נערכה״ של טלגרם. סימן העיפרון של היסטוריית העריכות נשאר כרגיל כשהוא דלוק",
                 MeowSettings.KEY_HIDE_EDITED_LABEL);
+        addToggle(context, "הסתרת כיתוב ״דרך בוט״",
+                "ליד שם השולח לא יופיע הכיתוב ״דרך @בוט״ בהודעות שנשלחו דרך בוט, למסך נקי יותר. ההודעה עצמה נשארת כרגיל",
+                MeowSettings.KEY_HIDE_VIA_BOT_LABEL);
+        addToggle(context, "הסתרת תג ריאקשנים ברשימה",
+                "ברשימת הצ׳אטים לא יופיע תג הלב כשמישהו שם ריאקשן על הודעה שלך. מספר ההודעות שלא נקראו עדיין יופיע כרגיל",
+                MeowSettings.KEY_HIDE_REACTION_BADGE_IN_LIST);
+        addToggle(context, "הסתרת תג מנהל בקבוצות",
+                "ליד שם השולח בקבוצות לא יופיע תג ״מנהל״, ״בעלים״ או תג אישי, למסך נקי יותר. שם השולח עצמו נשאר כרגיל",
+                MeowSettings.KEY_HIDE_ADMIN_TAG);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);

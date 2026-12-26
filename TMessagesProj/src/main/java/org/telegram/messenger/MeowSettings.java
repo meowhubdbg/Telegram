@@ -80,6 +80,9 @@ public class MeowSettings {
     public static final String KEY_HIDE_EMOJI_STATUS_IN_LIST = "hide_emoji_status_in_list";
     public static final String KEY_HIDE_CHAT_HEADER_STATUS = "hide_chat_header_status";
     public static final String KEY_HIDE_EDITED_LABEL = "hide_edited_label";
+    public static final String KEY_HIDE_VIA_BOT_LABEL = "hide_via_bot_label";
+    public static final String KEY_HIDE_REACTION_BADGE_IN_LIST = "hide_reaction_badge_in_list";
+    public static final String KEY_HIDE_ADMIN_TAG = "hide_admin_tag";
     private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
     private static final String KEY_UPDATE_FREQ = "update_freq";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
@@ -359,6 +362,9 @@ public class MeowSettings {
     public static boolean hideEmojiStatusInList() { return getBool(KEY_HIDE_EMOJI_STATUS_IN_LIST); }
     public static boolean hideChatHeaderStatus() { return getBool(KEY_HIDE_CHAT_HEADER_STATUS); }
     public static boolean hideEditedLabel() { return getBool(KEY_HIDE_EDITED_LABEL); }
+    public static boolean hideViaBotLabel() { return getBool(KEY_HIDE_VIA_BOT_LABEL); }
+    public static boolean hideReactionBadgeInList() { return getBool(KEY_HIDE_REACTION_BADGE_IN_LIST); }
+    public static boolean hideAdminTag() { return getBool(KEY_HIDE_ADMIN_TAG); }
 
     /**
      * Liquid-glass design: drives Telegram's own glass engine (real blur

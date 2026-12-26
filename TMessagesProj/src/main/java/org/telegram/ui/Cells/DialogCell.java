@@ -2217,7 +2217,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                     } else {
                         drawMention = false;
                     }
-                    drawReactionMention = reactionMentionCount > 0;
+                    drawReactionMention = reactionMentionCount > 0 && !org.telegram.messenger.MeowSettings.hideReactionBadgeInList();
                     drawPollVotesMention = pollVotesMentionCount > 0;
                 }
 
