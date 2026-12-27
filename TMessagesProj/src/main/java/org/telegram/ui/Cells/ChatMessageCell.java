@@ -15730,6 +15730,13 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                 signString = null;
             }
         }
+        // MeowGram: optionally hide the post author signature in channels.
+        // The imported-message label is not a signature and stays.
+        if (MeowSettings.hidePostAuthor() && (messageObject.messageOwner.post_author != null
+                || messageObject.messageOwner.fwd_from != null && messageObject.messageOwner.fwd_from.post_author != null
+                || messageObject.messageOwner.post)) {
+            signString = null;
+        }
         String timeString;
         TLRPC.User author = null;
         if (currentMessageObject.isFromUser()) {

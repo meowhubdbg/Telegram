@@ -491,6 +491,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת תג מנהל בקבוצות",
                 "ליד שם השולח בקבוצות לא יופיע תג ״מנהל״, ״בעלים״ או תג אישי, למסך נקי יותר. שם השולח עצמו נשאר כרגיל",
                 MeowSettings.KEY_HIDE_ADMIN_TAG);
+        addToggle(context, "הסתרת חתימת מחבר בערוצים",
+                "ליד שעת ההודעה בערוץ לא תופיע חתימת המחבר של הפוסט, למסך נקי יותר. שם הערוץ וההודעה עצמה נשארים כרגיל",
+                MeowSettings.KEY_HIDE_POST_AUTHOR);
+        addToggle(context, "הסתרת תג הצבעות בסקר ברשימה",
+                "ברשימת הצ׳אטים לא יופיע תג ההצבעות כשמישהו מצביע בסקר שלך. מספר ההודעות שלא נקראו עדיין יופיע כרגיל",
+                MeowSettings.KEY_HIDE_POLL_VOTES_BADGE_IN_LIST);
+        addToggle(context, "הסתרת סימן אימות בוט ברשימה",
+                "ברשימת הצ׳אטים לא יופיע סימן האימות הקטן של בוט ליד השם. סימן אימות כחול רגיל ואזהרות הונאה נשארים כרגיל",
+                MeowSettings.KEY_HIDE_BOT_VERIFIED_IN_LIST);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);

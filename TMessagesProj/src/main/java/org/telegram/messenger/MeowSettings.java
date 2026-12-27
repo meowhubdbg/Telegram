@@ -83,6 +83,9 @@ public class MeowSettings {
     public static final String KEY_HIDE_VIA_BOT_LABEL = "hide_via_bot_label";
     public static final String KEY_HIDE_REACTION_BADGE_IN_LIST = "hide_reaction_badge_in_list";
     public static final String KEY_HIDE_ADMIN_TAG = "hide_admin_tag";
+    public static final String KEY_HIDE_POST_AUTHOR = "hide_post_author";
+    public static final String KEY_HIDE_POLL_VOTES_BADGE_IN_LIST = "hide_poll_votes_badge_in_list";
+    public static final String KEY_HIDE_BOT_VERIFIED_IN_LIST = "hide_bot_verified_in_list";
     private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
     private static final String KEY_UPDATE_FREQ = "update_freq";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
@@ -365,6 +368,9 @@ public class MeowSettings {
     public static boolean hideViaBotLabel() { return getBool(KEY_HIDE_VIA_BOT_LABEL); }
     public static boolean hideReactionBadgeInList() { return getBool(KEY_HIDE_REACTION_BADGE_IN_LIST); }
     public static boolean hideAdminTag() { return getBool(KEY_HIDE_ADMIN_TAG); }
+    public static boolean hidePostAuthor() { return getBool(KEY_HIDE_POST_AUTHOR); }
+    public static boolean hidePollVotesBadgeInList() { return getBool(KEY_HIDE_POLL_VOTES_BADGE_IN_LIST); }
+    public static boolean hideBotVerifiedInList() { return getBool(KEY_HIDE_BOT_VERIFIED_IN_LIST); }
 
     /**
      * Liquid-glass design: drives Telegram's own glass engine (real blur

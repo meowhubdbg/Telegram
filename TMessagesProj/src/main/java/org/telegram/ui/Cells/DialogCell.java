@@ -1555,7 +1555,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             emojiStatus.setParticles(DialogObject.isEmojiStatusCollectible(chat.emoji_status), false);
                         } else {
                             drawVerified = !forbidVerified && chat.verified;
-                            drawBotVerified = !forbidVerified && chat.bot_verification_icon != 0;
+                            drawBotVerified = !forbidVerified && chat.bot_verification_icon != 0 && !org.telegram.messenger.MeowSettings.hideBotVerifiedInList();
                         }
                     } else if (user != null) {
                         dialogBotVerificationIcon = DialogObject.getBotVerificationIcon(user);
@@ -1570,7 +1570,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                             Theme.dialogs_spamDrawable.checkText();
                         } else {
                             drawVerified = !forbidVerified && user.verified;
-                            drawBotVerified = !forbidVerified && !UserObject.isUserSelf(user) && user.bot_verification_icon != 0;
+                            drawBotVerified = !forbidVerified && !UserObject.isUserSelf(user) && user.bot_verification_icon != 0 && !org.telegram.messenger.MeowSettings.hideBotVerifiedInList();
                         }
                         drawPremium = drawScam != DRAW_SCAM_SPAM && MessagesController.getInstance(currentAccount).isPremiumUser(user) && UserConfig.getInstance(currentAccount).clientUserId != user.id && user.id != 0;
                         if (drawPremium && org.telegram.messenger.MeowSettings.hidePremiumStar()
@@ -2218,7 +2218,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         drawMention = false;
                     }
                     drawReactionMention = reactionMentionCount > 0 && !org.telegram.messenger.MeowSettings.hideReactionBadgeInList();
-                    drawPollVotesMention = pollVotesMentionCount > 0;
+                    drawPollVotesMention = pollVotesMentionCount > 0 && !org.telegram.messenger.MeowSettings.hidePollVotesBadgeInList();
                 }
 
                 if (message.isOut() && draftMessage == null && showChecks && !(message.messageOwner.action instanceof TLRPC.TL_messageActionHistoryClear)) {
