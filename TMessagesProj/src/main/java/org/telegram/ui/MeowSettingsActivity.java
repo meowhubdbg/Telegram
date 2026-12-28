@@ -500,6 +500,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "הסתרת סימן אימות בוט ברשימה",
                 "ברשימת הצ׳אטים לא יופיע סימן האימות הקטן של בוט ליד השם. סימן אימות כחול רגיל ואזהרות הונאה נשארים כרגיל",
                 MeowSettings.KEY_HIDE_BOT_VERIFIED_IN_LIST);
+        addToggle(context, "הסתרת סימן מנעול של צ׳אט סודי ברשימה",
+                "ברשימת הצ׳אטים לא יופיע סימן המנעול ליד שם של צ׳אט סודי, ככה שלא רואים במבט מהיר שזה צ׳אט סודי. הצ׳אט עצמו נשאר סודי כרגיל",
+                MeowSettings.KEY_HIDE_SECRET_LOCK_IN_LIST);
+        addToggle(context, "הסתרת סימן הועבר ברשימה",
+                "ברשימת הצ׳אטים לא יופיע סימן החץ הקטן לפני הודעה שהועברה, למסך נקי יותר. ההודעה עצמה נשארת כרגיל",
+                MeowSettings.KEY_HIDE_FORWARD_ICON_IN_LIST);
+        addToggle(context, "הסתרת סימן מתנה ברשימה",
+                "ברשימת הצ׳אטים לא יופיע סימן המתנה הקטן לפני הודעת מתנה, למסך נקי יותר. ההודעה עצמה נשארת כרגיל",
+                MeowSettings.KEY_HIDE_GIFT_ICON_IN_LIST);
         addAction(context, "זמן השהיית ריאקשן אוטומטי",
                 "ברירת מחדל לכל הצ׳אטים: " + MeowSettings.autoReactDelaySec() + " שניות. אפשר לדרוס לכל צ׳אט בבורר הריאקשן בתוך הצ׳אט",
                 true, this::showAutoReactDelayPicker);

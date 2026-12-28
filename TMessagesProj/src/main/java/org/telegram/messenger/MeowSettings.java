@@ -86,6 +86,9 @@ public class MeowSettings {
     public static final String KEY_HIDE_POST_AUTHOR = "hide_post_author";
     public static final String KEY_HIDE_POLL_VOTES_BADGE_IN_LIST = "hide_poll_votes_badge_in_list";
     public static final String KEY_HIDE_BOT_VERIFIED_IN_LIST = "hide_bot_verified_in_list";
+    public static final String KEY_HIDE_SECRET_LOCK_IN_LIST = "hide_secret_lock_in_list";
+    public static final String KEY_HIDE_FORWARD_ICON_IN_LIST = "hide_forward_icon_in_list";
+    public static final String KEY_HIDE_GIFT_ICON_IN_LIST = "hide_gift_icon_in_list";
     private static final String KEY_AUTO_REACT_DELAY_SEC = "auto_react_delay_sec";
     private static final String KEY_UPDATE_FREQ = "update_freq";
     private static final String KEY_UPDATE_LAST_CHECK = "update_last_check";
@@ -371,6 +374,9 @@ public class MeowSettings {
     public static boolean hidePostAuthor() { return getBool(KEY_HIDE_POST_AUTHOR); }
     public static boolean hidePollVotesBadgeInList() { return getBool(KEY_HIDE_POLL_VOTES_BADGE_IN_LIST); }
     public static boolean hideBotVerifiedInList() { return getBool(KEY_HIDE_BOT_VERIFIED_IN_LIST); }
+    public static boolean hideSecretLockInList() { return getBool(KEY_HIDE_SECRET_LOCK_IN_LIST); }
+    public static boolean hideForwardIconInList() { return getBool(KEY_HIDE_FORWARD_ICON_IN_LIST); }
+    public static boolean hideGiftIconInList() { return getBool(KEY_HIDE_GIFT_ICON_IN_LIST); }
 
     /**
      * Liquid-glass design: drives Telegram's own glass engine (real blur

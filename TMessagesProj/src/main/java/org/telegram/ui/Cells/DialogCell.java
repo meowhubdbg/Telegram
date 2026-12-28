@@ -1404,7 +1404,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
         }
 
         if (customDialog != null) {
-            if (customDialog.type == 2) {
+            if (customDialog.type == 2 && !org.telegram.messenger.MeowSettings.hideSecretLockInList()) {
                 drawNameLock = true;
                 if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
                     nameLockTop = dp(12.5f);
@@ -1514,7 +1514,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
             }
 
             if (encryptedChat != null) {
-                if (currentDialogFolderId == 0) {
+                if (currentDialogFolderId == 0 && !org.telegram.messenger.MeowSettings.hideSecretLockInList()) {
                     drawNameLock = true;
                     if (useForceThreeLines || SharedConfig.useThreeLinesLayout) {
                         nameLockTop = dp(12.5f);
@@ -2125,7 +2125,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                                         }
                                     }
                                 }
-                                if (message.isForwarded() && message.needDrawForwarded()) {
+                                if (message.isForwarded() && message.needDrawForwarded() && !org.telegram.messenger.MeowSettings.hideForwardIconInList()) {
                                     drawForwardIcon = true;
                                     SpannableStringBuilder builder = new SpannableStringBuilder(messageString);
                                     builder.insert(0, "d ");
@@ -2145,7 +2145,7 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                 }
             }
 
-            if (!drawForwardIcon && !isFolderCell() && !isForumCell() && !isDialogFolder() && draftMessage == null && message != null && message.messageOwner != null && message.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
+            if (!drawForwardIcon && !org.telegram.messenger.MeowSettings.hideGiftIconInList() && !isFolderCell() && !isForumCell() && !isDialogFolder() && draftMessage == null && message != null && message.messageOwner != null && message.messageOwner.action instanceof TLRPC.TL_messageActionStarGift) {
                 drawGiftIcon = true;
                 SpannableStringBuilder builder = new SpannableStringBuilder(messageString);
                 builder.insert(0, "d ");
