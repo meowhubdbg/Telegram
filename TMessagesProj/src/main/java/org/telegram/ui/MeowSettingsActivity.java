@@ -2,6 +2,8 @@ package org.telegram.ui;
 
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -100,6 +102,8 @@ public class MeowSettingsActivity extends BaseFragment {
 
     private boolean authenticated;
     private boolean authPromptShowing;
+    private String searchQuery = "";
+    private boolean buildingContent;
     private long pausedAt;
     private long authenticatedAt;
     private boolean howOthersLoading;
@@ -291,9 +295,22 @@ public class MeowSettingsActivity extends BaseFragment {
 
     private void buildContent(Context context) {
         if (contentLayout == null || !authenticated) return;
+        buildingContent = true;
+        try {
+            buildContentInternal(context);
+        } finally {
+            buildingContent = false;
+        }
+        applySearchFilter();
+    }
+
+    private void buildContentInternal(Context context) {
         final int scrollY = scrollView != null ? scrollView.getScrollY() : 0;
         contentLayout.removeAllViews();
         lastDivider = null;
+
+        addSearchBox(context);
+        addQuickModes(context);
 
         if (!canAuthenticate()) {
             addNote(context, "שים לב: אין נעילת מכשיר (טביעת אצבע/קוד), ולכן אי אפשר להגן על המסך הזה באימות. מי שמחזיק את הטלפון פתוח יכול לשנות כאן הכול.");
@@ -303,6 +320,9 @@ public class MeowSettingsActivity extends BaseFragment {
         addToggle(context, "שמירת הודעות שנמחקו ונערכו",
                 "דלוק כברירת מחדל. הודעות שהצד השני מחק יישארו אצלך מסומנות, וגרסאות קודמות של הודעות שנערכו יישמרו. כיבוי עוצר שמירה חדשה ומסתיר את הסימונים, אבל לא מוחק את מה שכבר נשמר",
                 MeowSettings.KEY_ANTI_DELETE, false, MeowSettings.antiDelete());
+        addAction(context, "מרכז היסטוריית מחיקות ועריכות",
+                "כל ההודעות שנמחקו וכל הגרסאות הקודמות של הודעות שנערכו, מכל הצ׳אטים, במסך אחד עם חיפוש. לחיצה מעתיקה את הטקסט",
+                true, () -> presentFragment(new MeowHistoryActivity()));
         addAction(context, "ניקוי היסטוריית מחיקות ועריכות",
                 "מוחק מהמכשיר את כל סימוני המחיקה והגרסאות הקודמות שנשמרו לחשבון הנוכחי. אי אפשר לשחזר",
                 true, this::confirmClearHistory);
@@ -552,6 +572,15 @@ public class MeowSettingsActivity extends BaseFragment {
         addAction(context, "אייקון האפליקציה",
                 iconName(MeowSettings.iconChoice()),
                 true, this::showIconPicker);
+        addAction(context, "תבניות הודעה מהירות",
+                snippetsSubtitle() + " · בתוך צ׳אט: תפריט שלוש הנקודות ← תבניות מהירות, והטקסט נכנס לתיבת ההקלדה",
+                true, this::showSnippetsManager);
+        addAction(context, "גיבוי הגדרות MeowGram",
+                "מעתיק את כל ההגדרות כטקסט ללוח, כדי לשמור או להעביר למכשיר אחר. קוד החירום לא נכנס לגיבוי. שים לב: בגיבוי יש גם כינויים ורשימות צ׳אטים, אל תשלח אותו לאנשים אחרים",
+                true, this::exportSettingsToClipboard);
+        addAction(context, "שחזור הגדרות מהלוח",
+                "מדביק גיבוי שהעתקת קודם ומחיל אותו על ההגדרות הנוכחיות, אחרי אישור שלך",
+                true, this::importSettingsFromClipboard);
 
         addHeader(context, "עדכונים וקישורים");
         addToggle(context, "בדיקת עדכונים אוטומטית",
@@ -634,6 +663,298 @@ public class MeowSettingsActivity extends BaseFragment {
         }
     }
 
+    // ---- settings search + quick modes (7459) ----
+
+    private void addSearchBox(Context context) {
+        EditText search = new EditText(context);
+        search.setHint("חיפוש בהגדרות MeowGram…");
+        search.setSingleLine(true);
+        search.setTextSize(16);
+        search.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        search.setHintTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+        search.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        search.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12),
+                AndroidUtilities.dp(20), AndroidUtilities.dp(12));
+        search.setContentDescription("חיפוש בהגדרות MeowGram");
+        if (!searchQuery.isEmpty()) {
+            search.setText(searchQuery);
+            search.setSelection(searchQuery.length());
+        }
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                if (buildingContent) return;
+                searchQuery = s == null ? "" : s.toString().trim();
+                applySearchFilter();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+        search.setTag("always");
+        contentLayout.addView(search, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** Hides rows that do not match the search; a matching header shows its whole section. */
+    private void applySearchFilter() {
+        if (contentLayout == null) return;
+        String query = searchQuery.trim().toLowerCase(Locale.ROOT);
+        int count = contentLayout.getChildCount();
+        if (query.isEmpty()) {
+            for (int i = 0; i < count; i++) {
+                contentLayout.getChildAt(i).setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        int sectionStart = -1;
+        boolean sectionHeaderMatches = false;
+        boolean sectionHasMatch = false;
+        for (int i = 0; i <= count; i++) {
+            String tag = i < count && contentLayout.getChildAt(i).getTag() instanceof String
+                    ? (String) contentLayout.getChildAt(i).getTag() : null;
+            boolean isHeader = tag != null && tag.startsWith("header:");
+            if (i == count || isHeader) {
+                if (sectionStart >= 0) {
+                    boolean showSection = sectionHeaderMatches || sectionHasMatch;
+                    contentLayout.getChildAt(sectionStart)
+                            .setVisibility(showSection ? View.VISIBLE : View.GONE);
+                }
+                if (i == count) break;
+                sectionStart = i;
+                sectionHeaderMatches = tag.substring("header:".length()).contains(query);
+                sectionHasMatch = false;
+                continue;
+            }
+            View child = contentLayout.getChildAt(i);
+            if ("always".equals(tag) || tag == null) {
+                child.setVisibility(View.VISIBLE);
+            } else if (tag.startsWith("row:")) {
+                boolean matches = sectionHeaderMatches
+                        || tag.substring("row:".length()).contains(query);
+                child.setVisibility(matches ? View.VISIBLE : View.GONE);
+                if (matches && !sectionHeaderMatches) sectionHasMatch = true;
+            }
+        }
+    }
+
+    private static final String[][] QUICK_MODES = {
+            {"רפאים מלא", "מסתיר מחובר, סטורי וערוצים, בלי היסטוריית חיפוש",
+                    MeowSettings.KEY_HIDE_ONLINE, MeowSettings.KEY_STORY_GHOST,
+                    MeowSettings.KEY_STORY_REPLY_GHOST, MeowSettings.KEY_CHANNEL_NO_VIEWS,
+                    MeowSettings.KEY_INCOGNITO_SEARCH, MeowSettings.KEY_RANDOM_READ_DELAY},
+            {"מסך נקי", "בלי מספרים מלחיצים, סטורי וריאקשנים על המסך",
+                    MeowSettings.KEY_HIDE_UNREAD_COUNT, MeowSettings.KEY_HIDE_STORIES_ROW,
+                    MeowSettings.KEY_HIDE_TYPING_IN_LIST, MeowSettings.KEY_HIDE_REACTIONS_IN_CHAT,
+                    MeowSettings.KEY_HIDE_COMMENTS_BUTTON, MeowSettings.KEY_NO_AUTOPLAY_MEDIA,
+                    MeowSettings.KEY_NO_DOUBLE_TAP_REACTION},
+            {"שליטה במדיה", "חד־פעמיות נשמרות, מדיה מוגבלת נשמרת, בלי פרטי מיקום",
+                    MeowSettings.KEY_SAVE_VIEW_ONCE, MeowSettings.KEY_IGNORE_VIEW_ONCE,
+                    MeowSettings.KEY_RESTRICTED_SAVE, MeowSettings.KEY_STRIP_EXIF,
+                    MeowSettings.KEY_RANDOM_FILE_NAME},
+    };
+
+    private boolean quickModeOn(String[] mode) {
+        for (int i = 2; i < mode.length; i++) {
+            if (!MeowSettings.getBool(mode[i])) return false;
+        }
+        return true;
+    }
+
+    private void addQuickModes(Context context) {
+        addHeader(context, "מצבים מהירים");
+        // Quick modes stay visible while searching the settings below them.
+        contentLayout.getChildAt(contentLayout.getChildCount() - 1).setTag("always");
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        row.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(4),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(4));
+        row.setTag("always");
+        for (String[] mode : QUICK_MODES) {
+            boolean on = quickModeOn(mode);
+            TextView button = new TextView(context);
+            button.setText(mode[0] + "\n" + (on ? "דלוק" : "כבוי"));
+            button.setTextSize(15);
+            button.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            button.setGravity(Gravity.CENTER);
+            button.setTextColor(getThemedColor(on
+                    ? Theme.key_windowBackgroundWhiteBlueHeader
+                    : Theme.key_windowBackgroundWhiteBlackText));
+            button.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(12),
+                    AndroidUtilities.dp(8), AndroidUtilities.dp(12));
+            button.setBackground(rowBackground());
+            button.setContentDescription("מצב " + mode[0] + ", " + mode[1]
+                    + (on ? ". דלוק, לחץ לכיבוי" : ". כבוי, לחץ להדלקה"));
+            button.setOnClickListener(v -> {
+                boolean turnOn = !quickModeOn(mode);
+                for (int i = 2; i < mode.length; i++) {
+                    MeowSettings.setBool(mode[i], turnOn);
+                }
+                Toast.makeText(context, "מצב ״" + mode[0] + "״ " + (turnOn ? "הודלק" : "כובה"),
+                        Toast.LENGTH_SHORT).show();
+                buildContent(context);
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            params.setMarginEnd(AndroidUtilities.dp(8));
+            row.addView(button, params);
+        }
+        contentLayout.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addNote(context, "לחיצה על מצב מדליקה בבת אחת את כל המתגים שלו, ולחיצה נוספת מכבה אותם. כל מתג עדיין אפשר לשנות לבד למטה.");
+    }
+
+    // ---- quick templates manager + settings backup (7459) ----
+
+    private String snippetsSubtitle() {
+        int count = MeowSettings.snippets().size();
+        return count == 0 ? "אין עדיין תבניות" : "נשמרו " + count + " תבניות";
+    }
+
+    private void showSnippetsManager() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        ArrayList<String> snippets = MeowSettings.snippets();
+        CharSequence[] items = new CharSequence[snippets.size() + 1];
+        for (int i = 0; i < snippets.size(); i++) {
+            String text = snippets.get(i).replace('\n', ' ');
+            items[i] = text.length() > 80 ? text.substring(0, 80) + "…" : text;
+        }
+        items[snippets.size()] = "➕ הוסף תבנית חדשה";
+        new AlertDialog.Builder(context)
+                .setTitle("תבניות הודעה מהירות")
+                .setItems(items, (dialog, which) -> {
+                    if (which == snippets.size()) {
+                        showAddSnippetDialog();
+                    } else {
+                        showSnippetOptions(which);
+                    }
+                })
+                .setNegativeButton("סגור", null)
+                .show();
+    }
+
+    private void showSnippetOptions(final int index) {
+        Context context = getParentActivity();
+        if (context == null) return;
+        ArrayList<String> snippets = MeowSettings.snippets();
+        if (index < 0 || index >= snippets.size()) return;
+        String text = snippets.get(index);
+        new AlertDialog.Builder(context)
+                .setTitle("תבנית")
+                .setMessage(text)
+                .setPositiveButton("העתק", (dialog, which) -> {
+                    copyToClipboard(context, text);
+                    Toast.makeText(context, "התבנית הועתקה", Toast.LENGTH_SHORT).show();
+                })
+                .setNeutralButton("מחק", (dialog, which) -> {
+                    MeowSettings.removeSnippet(index);
+                    Toast.makeText(context, "התבנית נמחקה", Toast.LENGTH_SHORT).show();
+                    if (contentLayout != null) buildContent(contentLayout.getContext());
+                    showSnippetsManager();
+                })
+                .setNegativeButton("חזרה", (dialog, which) -> showSnippetsManager())
+                .show();
+    }
+
+    private void showAddSnippetDialog() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        EditText field = makeDialogEditText(context, "טקסט התבנית", "טקסט התבנית החדשה");
+        field.setSingleLine(false);
+        field.setMinLines(2);
+        LinearLayout container = makeDialogContainer(context);
+        container.addView(field);
+        AlertDialog dialog = new AlertDialog.Builder(context)
+                .setTitle("תבנית חדשה")
+                .setView(container)
+                .setPositiveButton("שמור", null)
+                .setNegativeButton("ביטול", (d, which) -> showSnippetsManager())
+                .create();
+        dialog.setOnShowListener(d -> {
+            View button = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            if (button == null) return;
+            button.setOnClickListener(v -> {
+                String text = field.getText() == null ? "" : field.getText().toString();
+                if (text.trim().isEmpty()) {
+                    Toast.makeText(context, "צריך לכתוב טקסט", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!MeowSettings.addSnippet(text)) {
+                    Toast.makeText(context, "לא נשמר: תבנית כזו כבר קיימת, ארוכה מדי או שהרשימה מלאה",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                dialog.dismiss();
+                Toast.makeText(context, "התבנית נשמרה", Toast.LENGTH_SHORT).show();
+                if (contentLayout != null) buildContent(contentLayout.getContext());
+                showSnippetsManager();
+            });
+        });
+        showDialog(dialog);
+    }
+
+    private void copyToClipboard(Context context, String text) {
+        try {
+            ClipboardManager clipboard = (ClipboardManager)
+                    context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("MeowGram", text));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void exportSettingsToClipboard() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        String json = MeowSettings.exportSettingsJson();
+        if (json.isEmpty()) {
+            Toast.makeText(context, "הגיבוי נכשל, נסה שוב", Toast.LENGTH_LONG).show();
+            return;
+        }
+        copyToClipboard(context, json);
+        Toast.makeText(context, "הגיבוי הועתק ללוח. שמור אותו במקום בטוח, אל תשלח אותו לאנשים אחרים",
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void importSettingsFromClipboard() {
+        Context context = getParentActivity();
+        if (context == null) return;
+        String text = "";
+        try {
+            ClipboardManager clipboard = (ClipboardManager)
+                    context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null && clipboard.hasPrimaryClip()
+                    && clipboard.getPrimaryClip() != null
+                    && clipboard.getPrimaryClip().getItemCount() > 0) {
+                CharSequence clip = clipboard.getPrimaryClip().getItemAt(0).coerceToText(context);
+                text = clip == null ? "" : clip.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        int count = MeowSettings.countImportableSettings(text);
+        if (count < 0) {
+            Toast.makeText(context, "בלוח אין גיבוי הגדרות של MeowGram. קודם העתק גיבוי עם ״גיבוי הגדרות MeowGram״",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final String backup = text;
+        new AlertDialog.Builder(context)
+                .setTitle("שחזור הגדרות")
+                .setMessage("נמצא גיבוי עם " + count + " הגדרות. השחזור יחליף את ההגדרות הנוכחיות באלה שבגיבוי. להמשיך?")
+                .setPositiveButton("שחזר", (dialog, which) -> {
+                    int applied = MeowSettings.importSettingsJson(backup);
+                    if (applied < 0) {
+                        Toast.makeText(context, "השחזור נכשל", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(context, "שוחזרו " + applied + " הגדרות", Toast.LENGTH_LONG).show();
+                        if (contentLayout != null) buildContent(contentLayout.getContext());
+                    }
+                })
+                .setNegativeButton("ביטול", null)
+                .show();
+    }
+
     // ---- row builders ----
 
     private Drawable rowBackground() {
@@ -658,6 +979,7 @@ public class MeowSettingsActivity extends BaseFragment {
         header.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(18),
                 AndroidUtilities.dp(20), AndroidUtilities.dp(6));
         ViewCompat.setAccessibilityHeading(header, true);
+        header.setTag("header:" + text.toLowerCase(Locale.ROOT));
         contentLayout.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
@@ -671,6 +993,7 @@ public class MeowSettingsActivity extends BaseFragment {
         note.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         note.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(2),
                 AndroidUtilities.dp(20), AndroidUtilities.dp(10));
+        note.setTag("row:" + text.toLowerCase(Locale.ROOT));
         contentLayout.addView(note, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
@@ -718,6 +1041,7 @@ public class MeowSettingsActivity extends BaseFragment {
         contentLayout.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         View divider = new View(row.getContext());
+        divider.setTag(row.getTag());
         divider.setBackgroundColor(getThemedColor(Theme.key_divider));
         LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, AndroidUtilities.dp(1)));
@@ -745,6 +1069,7 @@ public class MeowSettingsActivity extends BaseFragment {
     private void addToggle(Context context, String title, String subtitle,
                            final String key, boolean rebuildOnChange, boolean initialChecked) {
         LinearLayout row = makeRow(context, title, subtitle);
+        row.setTag("row:" + (title + " " + (subtitle == null ? "" : subtitle)).toLowerCase(Locale.ROOT));
         final Switch switchView = makeSwitch(context);
         switchView.setChecked(initialChecked, false);
         switchView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -773,6 +1098,7 @@ public class MeowSettingsActivity extends BaseFragment {
     private void addAction(Context context, String title, String subtitle,
                            boolean enabled, final Runnable action) {
         LinearLayout row = makeRow(context, title, subtitle);
+        row.setTag("row:" + (title + " " + (subtitle == null ? "" : subtitle)).toLowerCase(Locale.ROOT));
         TextView chevron = new TextView(context);
         chevron.setText("‹");
         chevron.setTextSize(22);

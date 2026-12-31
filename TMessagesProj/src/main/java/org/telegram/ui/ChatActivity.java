@@ -1743,6 +1743,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int meow_mark_read = 9901;
     private final static int meow_repeat_send = 9902;
     private final static int meow_auto_react = 9903;
+    private final static int meow_snippets = 9904;
     private final static int meow_chat_lock_request = 9904;
 
     private org.telegram.ui.ActionBar.ActionBarMenuItem.Item meowAutoReactMenuItem;
@@ -2685,6 +2686,61 @@ public class ChatActivity extends BaseFragment implements
             });
         });
         showDialog(dialog);
+    }
+
+    /** Quick templates (7459): insert a saved text into the compose box. */
+    private void meowShowSnippetsDialog() {
+        Context context = getParentActivity();
+        if (context == null) context = getContext();
+        if (context == null) return;
+        final Context ctx = context;
+        java.util.ArrayList<String> snippets = org.telegram.messenger.MeowSettings.snippets();
+        String current = chatActivityEnterView != null && chatActivityEnterView.getFieldText() != null
+                ? chatActivityEnterView.getFieldText().toString() : "";
+        boolean canSaveCurrent = !current.trim().isEmpty();
+        CharSequence[] items = new CharSequence[snippets.size() + (canSaveCurrent ? 1 : 0)];
+        for (int i = 0; i < snippets.size(); i++) {
+            String text = snippets.get(i).replace('\n', ' ');
+            items[i] = text.length() > 80 ? text.substring(0, 80) + "…" : text;
+        }
+        if (canSaveCurrent) {
+            items[snippets.size()] = "➕ שמור את הטקסט הנוכחי כתבנית";
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(ctx, themeDelegate)
+                .setTitle("תבניות מהירות")
+                .setNegativeButton("ביטול", null);
+        if (items.length == 0) {
+            builder.setMessage("אין עדיין תבניות. כתוב הודעה בתיבת ההקלדה ופתח שוב את התפריט כדי לשמור אותה כתבנית, או הוסף תבניות בהגדרות MeowGram ← תבניות הודעה מהירות.");
+        } else {
+            builder.setItems(items, (dialog, which) -> {
+                if (which == snippets.size() && canSaveCurrent) {
+                    if (org.telegram.messenger.MeowSettings.addSnippet(current)) {
+                        Toast.makeText(ctx, "התבנית נשמרה", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(ctx, "לא נשמר: תבנית כזו כבר קיימת או שהרשימה מלאה",
+                                Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                if (which < 0 || which >= snippets.size() || chatActivityEnterView == null) return;
+                String existing = chatActivityEnterView.getFieldText() != null
+                        ? chatActivityEnterView.getFieldText().toString() : "";
+                String combined = existing.trim().isEmpty()
+                        ? snippets.get(which)
+                        : existing + (existing.endsWith(" ") || existing.endsWith("\n") ? "" : " ")
+                                + snippets.get(which);
+                chatActivityEnterView.setFieldText(combined);
+                if (chatActivityEnterView.getEditField() != null) {
+                    chatActivityEnterView.getEditField().requestFocus();
+                    try {
+                        chatActivityEnterView.getEditField()
+                                .setSelection(combined.length());
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+        showDialog(builder.create());
     }
 
     private final static int chat_menu_topics_panel = 75;
@@ -4798,6 +4854,8 @@ public class ChatActivity extends BaseFragment implements
                     meowStopRepeatSend(); // stops a running run, else opens the dialog (R1)
                 } else if (id == meow_auto_react) {
                     meowShowAutoReactDialog();
+                } else if (id == meow_snippets) {
+                    meowShowSnippetsDialog();
                 } else if (id == view_as_topics) {
                     if (getUserConfig().getClientUserId() == dialog_id) {
                         getMessagesController().setSavedViewAs(true);
@@ -5365,6 +5423,7 @@ public class ChatActivity extends BaseFragment implements
             if (meowCanAutoReact()) {
                 meowAutoReactMenuItem = headerItem.lazilyAddSubItem(meow_auto_react, R.drawable.msg_emoji_smiles, meowAutoReactLabel());
             }
+            headerItem.lazilyAddSubItem(meow_snippets, R.drawable.msg_copy, "תבניות מהירות");
             if (meowRepeatMenuItem != null || meowAutoReactMenuItem != null) {
                 headerItem.lazilyAddColoredGap(); // design 37: separate Meow items
                 meowUpdateMenuLabels();

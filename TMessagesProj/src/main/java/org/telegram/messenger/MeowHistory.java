@@ -396,6 +396,72 @@ public class MeowHistory {
                 .show();
     }
 
+    /** One recorded deletion and/or edit history, for the history center. */
+    public static class Entry {
+        public long dialogId;
+        public int mid;
+        public boolean deleted;
+        public long deletedAt;
+        public ArrayList<String> versions = new ArrayList<>();
+    }
+
+    /**
+     * Everything recorded for this account, newest deletions first, then
+     * edited messages by message id. Capped so a huge store cannot freeze
+     * the history center; the cap is far above normal use.
+     */
+    public static ArrayList<Entry> allEntries(int account) {
+        ArrayList<Entry> result = new ArrayList<>();
+        try {
+            SharedPreferences p = prefs(account);
+            if (p == null) return result;
+            java.util.HashMap<String, Entry> byKey = new java.util.HashMap<>();
+            for (Map.Entry<String, ?> item : p.getAll().entrySet()) {
+                String key = item.getKey();
+                boolean isDeleted = key.startsWith("d:");
+                boolean isEdited = key.startsWith("e:");
+                if (!isDeleted && !isEdited) continue;
+                String[] parts = key.split(":");
+                if (parts.length != 3) continue;
+                long dialogId;
+                int mid;
+                try {
+                    dialogId = Long.parseLong(parts[1]);
+                    mid = Integer.parseInt(parts[2]);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                if (dialogId == 0 || mid == 0) continue;
+                String mapKey = dialogId + ":" + mid;
+                Entry entry = byKey.get(mapKey);
+                if (entry == null) {
+                    entry = new Entry();
+                    entry.dialogId = dialogId;
+                    entry.mid = mid;
+                    byKey.put(mapKey, entry);
+                }
+                if (isDeleted) {
+                    entry.deleted = true;
+                    if (item.getValue() instanceof Long) {
+                        entry.deletedAt = (Long) item.getValue();
+                    }
+                } else {
+                    entry.versions = readHistory(p, dialogId, mid);
+                }
+            }
+            for (Entry entry : byKey.values()) {
+                if (entry.deleted || !entry.versions.isEmpty()) result.add(entry);
+            }
+            result.sort((a, b) -> {
+                if (a.deletedAt != b.deletedAt) return Long.compare(b.deletedAt, a.deletedAt);
+                return Integer.compare(b.mid, a.mid);
+            });
+            while (result.size() > 1000) result.remove(result.size() - 1);
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
     /**
      * Strip annotations written by older versions (deleted marker / previous
      * versions appended to the text) from the message about to be displayed.

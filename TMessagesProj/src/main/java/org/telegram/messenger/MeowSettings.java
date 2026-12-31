@@ -8,8 +8,13 @@ import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Iterator;
 import java.util.Map;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -1036,5 +1041,154 @@ public class MeowSettings {
             return;
         }
         p.edit().putString(KEY_ICON_CHOICE, v == null || v.isEmpty() ? DEFAULT_ICON : v).apply();
+    }
+
+    // ---- quick message templates (7459) ----
+
+    private static final String KEY_QUICK_SNIPPETS = "quick_snippets";
+    public static final int MAX_SNIPPETS = 50;
+    public static final int MAX_SNIPPET_LENGTH = 4096;
+
+    /** Saved quick templates, in the order they were added. */
+    public static ArrayList<String> snippets() {
+        ArrayList<String> result = new ArrayList<>();
+        try {
+            SharedPreferences p = prefs();
+            if (p == null) return result;
+            String raw = p.getString(KEY_QUICK_SNIPPETS, null);
+            if (raw == null || raw.isEmpty()) return result;
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length() && result.size() < MAX_SNIPPETS; i++) {
+                String value = array.optString(i, "").trim();
+                if (!value.isEmpty()) result.add(value);
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
+    /** Adds a template. Returns false when empty, too long, duplicate or full. */
+    public static boolean addSnippet(String text) {
+        String value = text == null ? "" : text.trim();
+        if (value.isEmpty() || value.length() > MAX_SNIPPET_LENGTH) return false;
+        ArrayList<String> list = snippets();
+        if (list.size() >= MAX_SNIPPETS || list.contains(value)) return false;
+        list.add(value);
+        return saveSnippets(list);
+    }
+
+    public static boolean removeSnippet(int index) {
+        ArrayList<String> list = snippets();
+        if (index < 0 || index >= list.size()) return false;
+        list.remove(index);
+        return saveSnippets(list);
+    }
+
+    private static boolean saveSnippets(ArrayList<String> list) {
+        SharedPreferences p = prefs();
+        if (p == null) return false;
+        JSONArray array = new JSONArray();
+        for (String value : list) array.put(value);
+        p.edit().putString(KEY_QUICK_SNIPPETS, array.toString()).apply();
+        return true;
+    }
+
+    // ---- settings backup / restore (7459) ----
+    //
+    // The backup is plain JSON the user copies wherever they like. Secrets
+    // and device-local state never leave the device: the emergency code
+    // (even hashed), startup-crash markers, the save-folder URI (a device
+    // permission, meaningless elsewhere) and update-check timestamps are
+    // excluded both on export and on import.
+
+    private static boolean isBackupExcludedKey(String key) {
+        return key == null
+                || key.startsWith("emergency")
+                || key.startsWith("startup_")
+                || key.equals(KEY_GLASS_NOTICE)
+                || key.equals(KEY_UPDATE_LAST_CHECK)
+                || key.equals(KEY_UPDATE_LAST_NOTIFIED)
+                || key.equals(KEY_SAVE_FOLDER_URI)
+                || key.equals(KEY_LAST_SAVE_AS_URI)
+                || key.equals(KEY_DIALOG_KEYS_MIGRATED);
+    }
+
+    /** JSON backup of all MeowGram settings, or "" when unavailable. */
+    public static String exportSettingsJson() {
+        try {
+            SharedPreferences p = prefs();
+            if (p == null) return "";
+            JSONObject values = new JSONObject();
+            for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+                String key = entry.getKey();
+                Object value = entry.getValue();
+                if (isBackupExcludedKey(key) || value == null) continue;
+                if (value instanceof Boolean || value instanceof Integer
+                        || value instanceof Long || value instanceof Float
+                        || value instanceof String) {
+                    values.put(key, value);
+                }
+            }
+            JSONObject root = new JSONObject();
+            root.put("meowgram_settings", 1);
+            root.put("values", values);
+            return root.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static JSONObject parseBackup(String json) {
+        try {
+            if (json == null || json.trim().isEmpty() || json.length() > 200_000) return null;
+            JSONObject root = new JSONObject(json.trim());
+            if (root.optInt("meowgram_settings", 0) != 1) return null;
+            JSONObject values = root.optJSONObject("values");
+            return values != null && values.length() <= 1000 ? values : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** How many settings a backup text would restore, or -1 when invalid. */
+    public static int countImportableSettings(String json) {
+        JSONObject values = parseBackup(json);
+        if (values == null) return -1;
+        int count = 0;
+        Iterator<String> keys = values.keys();
+        while (keys.hasNext()) {
+            if (!isBackupExcludedKey(keys.next())) count++;
+        }
+        return count;
+    }
+
+    /** Applies a backup produced by {@link #exportSettingsJson()}. */
+    public static int importSettingsJson(String json) {
+        JSONObject values = parseBackup(json);
+        SharedPreferences p = prefs();
+        if (values == null || p == null) return -1;
+        try {
+            SharedPreferences.Editor editor = p.edit();
+            int count = 0;
+            Iterator<String> keys = values.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (isBackupExcludedKey(key)) continue;
+                Object value = values.opt(key);
+                if (value instanceof Boolean) editor.putBoolean(key, (Boolean) value);
+                else if (value instanceof Integer) editor.putInt(key, (Integer) value);
+                else if (value instanceof Long) editor.putLong(key, (Long) value);
+                else if (value instanceof Double) editor.putFloat(key, ((Double) value).floatValue());
+                else if (value instanceof String) editor.putString(key, (String) value);
+                else continue;
+                count++;
+            }
+            editor.apply();
+            // A restored glass preference must take effect immediately.
+            applyGlassDesign(glassDesign());
+            return count;
+        } catch (Throwable ignored) {
+            return -1;
+        }
     }
 }
